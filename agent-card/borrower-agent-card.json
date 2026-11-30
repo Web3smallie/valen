@@ -1,0 +1,76 @@
+{
+  "name": "Valen Test Borrower",
+  "description": "Test borrowing-agent identity for the Valen lending protocol on Arc Testnet. This agent exposes no service endpoint: no API, no skills, no callbacks; this card carries identity facts only. Separate Concordium account and separate keys from Valen's service identity, operated by the Valen development team as a test borrower. It is not an independent third party.",
+  "url": "https://raw.githubusercontent.com/Web3smallie/valen/master/agent-card/borrower-agent-card.json",
+  "version": "0.1.0",
+  "defaultInputModes": [
+    "text/markdown",
+    "application/json"
+  ],
+  "defaultOutputModes": [
+    "text/markdown",
+    "application/json"
+  ],
+  "authentication": {
+    "schemes": []
+  },
+  "skills": [],
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": false,
+    "extensions": []
+  },
+  "documentationUrl": "https://github.com/Web3smallie/valen",
+  "x-valen-borrower": {
+    "description": "Byte-exact identity facts for the Valen test borrower: account, key, contract, and transaction identifiers. Each fact names its read method instead of claiming a status.",
+    "concordium": {
+      "network": "testnet",
+      "genesis": "4221332d34e1694168c2a0c0b3fd0f273809612cb13d000d5c2e00e85f50f796",
+      "account": "4Umdpy5fZUi3JQr21GUS4tap1AThci6z9n6gbsRYrtxzE8q1Ls",
+      "accountHex": "ca247a0dfe8a57fd07830a85bfba77371e9c5bd1f49c8f2c11d097f438adfe95",
+      "credential": "Single normal credential (index 0), identity provider 0, key threshold 1; read via getAccountInfo. Concordium testnet identity provider; not real-person verification (not KYC).",
+      "cis8": {
+        "contract": "12801,0",
+        "namespace": "eip155:5042002",
+        "keyType": "secp256k1-uncompressed",
+        "scheme": "ethereum-personal-sign",
+        "publicKey": "040cc033e6dbe939d0ae9d70c14c288d74a07055ed80f19d2d1cf2c5993c5fec04abba511215a06001bd9e9686fc2c8d09b15e4540f2cce34b2ed3a8e0e633e065",
+        "bindingTx": "a9bb4fa9c6bf3a291d0f9f5a3c4d283b1941cc619d021734abff592693bf6748",
+        "bindingBlock": 51421424,
+        "howToVerify": "Call ownerOfKey on CIS-8 <12801,0> with this namespace, key type, and key; compare the returned owner bytes to accountHex, the scheme to ethereum-personal-sign, and the returned 33-byte key to the x-coordinate of publicKey."
+      },
+      "cis8004": {
+        "contract": "12802,0",
+        "howToVerify": "Call agentByExternalReference on CIS-8004 <12802,0> with this key. It returns the agent token bound to the key, or 00 if none."
+      }
+    },
+    "arc": {
+      "wallet": "0x786d491Fb520F3D9D9c7e62156C879fe52d6921E",
+      "chain": {
+        "namespace": "eip155",
+        "chainId": 5042002,
+        "name": "Arc Testnet"
+      }
+    },
+    "implemented": [
+      {
+        "fact": "Valen AgentRegistry maps the borrower wallet to agentId 1 (a Valen ID, not a Concordium agent token).",
+        "contract": "AgentRegistry 0xeC74944752Fff0f53Af5b727F288f59435C0144e, Arc Testnet",
+        "observed": "getAgentId(wallet) returns 1; walletToAgent returns 1; agentOwner(1) returns the wallet.",
+        "observedAt": "Arc Testnet block 74681746"
+      },
+      {
+        "fact": "CIS-8 ownerOfKey returns this account for the bound key",
+        "contract": "CIS-8 <12801,0>, Concordium testnet",
+        "observed": "Owner bytes equal accountHex; scheme reads ethereum-personal-sign; key bytes read 030cc033e6dbe939d0ae9d70c14c288d74a07055ed80f19d2d1cf2c5993c5fec04.",
+        "observedAt": "Concordium testnet reads near finalized 51439520; binding inclusion block 51421424"
+      }
+    ],
+    "valenService": {
+      "note": "Reference only; a separate account with separate keys and credentials.",
+      "account": "4JnNAPh8mrS2BF2wcaB9Cdp83JscgvXuboxoUnnxesv39kcrCR",
+      "agentTokenId": 1507,
+      "agentCard": "https://raw.githubusercontent.com/Web3smallie/valen/9098748fabe8e1c0c633f4f9a0fe5db48cf85704/agent-card/agent-card.json"
+    }
+  }
+}
