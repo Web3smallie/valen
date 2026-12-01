@@ -48,6 +48,9 @@ export * from './arc/control.js';
 export * from './arc/contracts.js';
 export * from './arc/proxies.js';
 export * from './arc/upgrades.js';
+export * from './borrower/constants.js';
+export * from './borrower/encoding.js';
+export * from './borrower/verifyBorrower.js';
 
 export interface RunDependencies {
   readonly node: ConcordiumTransports;

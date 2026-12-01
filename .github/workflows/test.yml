@@ -49,6 +49,17 @@ jobs:
         with:
           node-version: 22
 
+      - name: Install verifier dependencies
+        run: npm install --prefix verifier --no-audit --no-fund
+
+      - name: Build verifier
+        # Must precede the backend install: the backend consumes
+        # verifier/dist through a file: dependency, and its pretest/
+        # prebuild gate verifies dist freshness and package integrity.
+        run: npm run build --prefix verifier
+
+      - name: Run verifier tests
+        run: npm test --prefix verifier
       - name: Install backend dependencies
         # No lockfile exists yet (pre-existing gap), so plain install.
         run: npm install --prefix backend --no-audit --no-fund

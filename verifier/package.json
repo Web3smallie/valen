@@ -4,10 +4,30 @@
   "private": true,
   "type": "module",
   "description": "Independent verifier for Valen's Concordium service-agent registration. Standalone: zero imports from backend/src/*.",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./borrower/verifyBorrower": {
+      "types": "./dist/borrower/verifyBorrower.d.ts",
+      "default": "./dist/borrower/verifyBorrower.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist/**",
+    "pins/**",
+    "README.md"
+  ],
   "scripts": {
+    "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "verify:borrower": "tsc -p tsconfig.build.json && node dist/borrower/cli.js"
   },
   "dependencies": {
     "@concordium/web-sdk": "12.0.3",
