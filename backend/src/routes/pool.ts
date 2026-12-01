@@ -4,64 +4,34 @@
  * Response shape matches frontend PoolResponse:
  *   idleLedger, idleLedgerFormatted, totalDeployed, totalDeployedFormatted,
  *   activeLoanCount, reserveBalance, reserveBalanceFormatted
+ * Thin delegate over the shared query layer (lib/queries/pool.ts).
  */
 import type { FastifyInstance } from "fastify";
-import { contracts }             from "../config/contracts.js";
-import { LiquidityPoolAbi }      from "../abis/LiquidityPool.js";
-import { ReservePoolAbi }        from "../abis/ReservePool.js";
-import { readContract }          from "../lib/rpc.js";
-import { formatUnits6 }          from "../lib/format.js";
+import { getPoolStatus } from "../lib/queries/pool.js";
 
 export async function poolRoutes(app: FastifyInstance) {
 
   app.get("/pool", async () => {
-    const [
-      idleLedger,
-      totalDeployed,
-      totalAssets,
-      sharePrice,
-      totalShares,
-      activeLoanCount,
-      maxActiveLoans,
-      initializedLiquidity,
-    ] = await Promise.all([
-      readContract({ address: contracts.liquidityPool, abi: LiquidityPoolAbi, functionName: "idleLedger"           }) as Promise<bigint>,
-      readContract({ address: contracts.liquidityPool, abi: LiquidityPoolAbi, functionName: "totalDeployed"        }) as Promise<bigint>,
-      readContract({ address: contracts.liquidityPool, abi: LiquidityPoolAbi, functionName: "totalAssets"          }) as Promise<bigint>,
-      readContract({ address: contracts.liquidityPool, abi: LiquidityPoolAbi, functionName: "sharePrice"           }) as Promise<bigint>,
-      readContract({ address: contracts.liquidityPool, abi: LiquidityPoolAbi, functionName: "totalShares"          }) as Promise<bigint>,
-      readContract({ address: contracts.liquidityPool, abi: LiquidityPoolAbi, functionName: "activeLoanCount"      }) as Promise<bigint>,
-      readContract({ address: contracts.liquidityPool, abi: LiquidityPoolAbi, functionName: "maxActiveLoans"       }) as Promise<bigint>,
-      readContract({ address: contracts.liquidityPool, abi: LiquidityPoolAbi, functionName: "initializedLiquidity" }) as Promise<boolean>,
-    ]);
-
-    // Attempt reserve balance read; fall back to "0" if ReservePool not configured.
-    let reserveBalance = 0n;
-    try {
-      reserveBalance = await readContract({
-        address: contracts.reservePool,
-        abi: ReservePoolAbi,
-        functionName: "totalContributed",
-      }) as bigint;
-    } catch { /* not critical */ }
-
+    const q = await getPoolStatus();
     return {
       // Flat fields expected by frontend PoolResponse
-      idleLedger:              idleLedger.toString(),
-      idleLedgerFormatted:     formatUnits6(idleLedger),
-      totalDeployed:           totalDeployed.toString(),
-      totalDeployedFormatted:  formatUnits6(totalDeployed),
-      activeLoanCount:         activeLoanCount.toString(),
-      reserveBalance:          reserveBalance.toString(),
-      reserveBalanceFormatted: formatUnits6(reserveBalance),
+      idleLedger:              q.idleLedger,
+      idleLedgerFormatted:     q.idleLedgerFormatted,
+      totalDeployed:           q.totalDeployed,
+      totalDeployedFormatted:  q.totalDeployedFormatted,
+      activeLoanCount:         q.activeLoanCount,
+      // Back-compat mapping: the query reports reserve availability
+      // explicitly, but this REST shape predates that and uses "0".
+      reserveBalance:          q.reserve.balance ?? "0",
+      reserveBalanceFormatted: q.reserve.balanceFormatted ?? "0.000000",
       // Extended fields for informational use
-      totalAssets:             totalAssets.toString(),
-      totalAssetsFormatted:    formatUnits6(totalAssets),
-      sharePrice:              sharePrice.toString(),
-      totalShares:             totalShares.toString(),
-      maxActiveLoans:          maxActiveLoans.toString(),
-      initializedLiquidity,
-      address: contracts.liquidityPool,
+      totalAssets:             q.totalAssets,
+      totalAssetsFormatted:    q.totalAssetsFormatted,
+      sharePrice:              q.sharePrice,
+      totalShares:             q.totalShares,
+      maxActiveLoans:          q.maxActiveLoans,
+      initializedLiquidity:    q.initializedLiquidity,
+      address:                 q.address,
     };
   });
 }

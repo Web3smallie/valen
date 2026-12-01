@@ -22,8 +22,21 @@ export async function readContract<
   abi:     TAbi;
   functionName: TFn;
   args?:   ContractFunctionArgs<TAbi, "view" | "pure", TFn>;
+  /**
+   * Optional block pinning, threaded to the underlying call.
+   * Omit both for default behavior (latest) — byte-identical to before.
+   * Supply at most one; supplying both is a programmer error.
+   */
+  blockTag?: "latest" | "earliest" | "pending" | "safe" | "finalized";
+  blockNumber?: bigint;
 }) {
+  if (params.blockTag !== undefined && params.blockNumber !== undefined) {
+    throw new Error("readContract: blockTag and blockNumber are mutually exclusive");
+  }
   try {
+    // `params` passes through by reference: blockTag/blockNumber, when
+    // present, reach the underlying viem call; when absent the call is
+    // identical to before this parameter existed.
     return await publicClient.readContract(params as Parameters<typeof publicClient.readContract>[0]);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
