@@ -36,9 +36,9 @@ import { ToolError, type ToolDeps } from './tools/types.js';
 
 /**
  * Per-tool-call time budget in ms. Sized so the bounded loan-totals
- * scan (45 s) plus core reads fit inside it on testnet RPC latency.
+ * scan (20 s) plus core reads fit inside it on testnet RPC latency.
  */
-export const TOOL_TIMEOUT_MS = 60000;
+export const TOOL_TIMEOUT_MS = 25000;
 
 export function log(message: string): void {
   console.error(`[valen-mcp] ${message}`);

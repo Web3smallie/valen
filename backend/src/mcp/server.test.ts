@@ -6,8 +6,9 @@
 import { describe, it, expect } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { createMcpServer } from './server.js';
+import { TOOL_TIMEOUT_MS, createMcpServer } from './server.js';
 import type { ToolDeps } from './tools/types.js';
+import { DEFAULT_SCAN_BUDGET_MS } from './tools/credit.js';
 import { prepareLoanCalldata } from '../lib/queries/prepareLoan.js';
 
 const LOAN_REGISTRY = '0x253B68c7a2D646561387Dc0958A6C176a30a6f8d' as const;
@@ -469,6 +470,35 @@ describe('MCP server', () => {
     expect(JSON.stringify(body)).not.toContain('at somewhere');
     await client.close();
   });
+
+  it('default per-tool budget is 25 seconds', () => {
+    expect(TOOL_TIMEOUT_MS).toBe(25000);
+  });
+
+  it('scan budget fits inside the tool budget so slow scans degrade instead of timing out', () => {
+    // The credit handler races the history scan against
+    // DEFAULT_SCAN_BUDGET_MS and degrades to partial core data on
+    // expiry (see 'credit degrades to partial core when the scan
+    // overruns its budget'). That degradation wins only while the
+    // scan budget is shorter than the tool timeout wrapping the call.
+    expect(DEFAULT_SCAN_BUDGET_MS).toBe(20000);
+    expect(DEFAULT_SCAN_BUDGET_MS).toBeLessThan(TOOL_TIMEOUT_MS);
+  });
+
+  it('slow history scan under real default budgets degrades instead of timing out', async () => {
+    const deps = stubDeps({}, { scanAgentLoanTotals: (() => new Promise(() => {})) as never });
+    const client = await connectedClient(deps); // real 25 s tool budget, real 20 s scan budget
+    const result = textOf(
+      (await client.callTool({ name: 'valen_get_credit', arguments: { agentId: '1', includeHistory: true } })) as never,
+    );
+    expect(result['partial']).toBe(true);
+    expect(result['notes']).toEqual(['Loan totals scan exceeded its time budget; core data only.']);
+    const credit = result['credit'] as Record<string, unknown>;
+    expect(credit['limit']).toBe('50000000');
+    expect(credit['outstanding']).toBe('7000000');
+    expect(result['history']).toBeNull();
+    await client.close();
+  }, 30000);
 
   it('per-call budget bounds hanging tools', async () => {
     const deps = stubDeps({}, { getLoanDetail: () => new Promise(() => {}) });

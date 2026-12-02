@@ -34,7 +34,7 @@ export const GET_CREDIT_DESCRIPTION =
   'Historical lifetime totals need explicit includeHistory=true. Read-only.';
 
 /** Default scan budget: a slow scan degrades to partial data, never a tool timeout. */
-export const DEFAULT_SCAN_BUDGET_MS = 45000;
+export const DEFAULT_SCAN_BUDGET_MS = 20000;
 
 export async function handleGetCredit(args: GetCreditArgs, deps: ToolDeps): Promise<Record<string, unknown>> {
   const block = await deps.finalizedArcBlock().catch(() => null);

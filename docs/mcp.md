@@ -4,6 +4,18 @@ Local stdio MCP server exposing Valen's lending infrastructure to
 autonomous borrowing agents. Read-only plus unsigned transaction
 preparation. No signing, no submission, no key custody, no hosting.
 
+## Fresh clone
+
+From the repository root, in this order:
+
+```sh
+npm install --prefix verifier --no-audit --no-fund
+npm run build --prefix verifier
+npm install --prefix backend --no-audit --no-fund
+npm run build --prefix backend
+npm run mcp:stdio --prefix backend
+```
+
 ## Tools (exactly six)
 
 | Tool | Input | Output |
@@ -18,6 +30,10 @@ preparation. No signing, no submission, no key custody, no hosting.
 All input schemas are strict (no extra properties). All tool results
 carry `arcBlockNumber`. Chain, card, and hosted free text appears
 only in `{value, untrusted: true}` fields capped at 200 chars.
+
+`verifiedBorrower` represents identity verification plus Valen agent
+registration. Recipient approval is a separate owner decision and
+does not determine the `verifiedBorrower` verdict.
 
 ## Example calls (JSON-RPC over stdio)
 
@@ -161,20 +177,17 @@ never presented as complete.
 - Testnet identity is not KYC or real-world identity assurance, and
   the test borrower is operated by the Valen development team, not an
   independent third party.
-- Pool totals carry the standing note that reconciliation for loan 0
-  is deferred. Recipient warnings cover at most 32 wallets per prepare
-  call. Each tool call has a 60 s budget; the loan-totals scan degrades
-  to partial core data after 45 s. Full-history scans on deep chains
+- The pool tool's figures exclude loan 0's repayment. Reconciling it
+  would overstate the pool figures by 0.22 USDC (220,000 raw units).
+  Recipient warnings cover at most 32 wallets per prepare
+  call. Each tool call has a 25 s budget; the loan-totals scan degrades
+  to partial core data after 20 s. Full-history scans on deep chains
   routinely exceed interactive budgets; a dedicated event indexer is
   the durable follow-up for always-complete totals.
 
 ## Reproduction (exact working commands)
 
-Toolchain: `node -v` → `v20.20.2`, `npm --version` → `10.8.2`.
-Live network trials in sandboxed shells without DNS use the installed
-Node v22.22.2 with `NODE_USE_ENV_PROXY=1`
-(`/home/web3smallie/.nvm/versions/node/v22.22.2/bin/node`); plain
-environments use the default `node`.
+Toolchain: tested with Node 20 and 22; `npm --version` → `10.8.2`.
 
 ```sh
 # from the repo root; backend first, verifier second
