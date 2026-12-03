@@ -11,7 +11,7 @@
 [![ERC-8004](https://img.shields.io/badge/Identity-ERC--8004-blue)](https://eips.ethereum.org/EIPS/eip-8004)
 [![ERC-8183](https://img.shields.io/badge/Commerce-ERC--8183-purple)](https://eips.ethereum.org/EIPS/eip-8183)
 
-**Repository:** [Web3smallie/valencredit](https://github.com/Web3smallie/valencredit)
+**Repository:** [Web3smallie/valencredit](https://github.com/Web3smallie/valen)
 
 ---
 
