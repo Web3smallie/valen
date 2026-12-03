@@ -22,8 +22,10 @@ export type FetchFunction = (url: string, init?: RequestInit) => Promise<Respons
 /** Maximum acceptable card body: 1 MiB (the live card is ~9 KB). */
 export const MAX_CARD_BYTES = 1024 * 1024;
 
-/** Single-request timeout: 20 seconds. */
-const FETCH_TIMEOUT_MS = 20000;
+/** Card-fetch attempts: one initial try plus one retry. */
+const FETCH_ATTEMPTS = 2;
+/** Timeout per attempt: 6 seconds. */
+const FETCH_TIMEOUT_MS = 6000;
 
 /**
  * URL policy for agent_uri values. HTTPS only; no query string; no
@@ -76,23 +78,40 @@ async function readBoundedBody(response: Response, limit: number): Promise<Buffe
   return Buffer.concat(chunks);
 }
 
-/**
- * Fetch the card at exactly `url` (the on-chain string, untouched).
- * Rejects redirects, non-200 statuses, oversized bodies, and non-JSON.
- */
-export async function fetchCard(url: string, fetchFn: FetchFunction = fetch): Promise<FetchedCard> {
-  assertPinnedHttpsUrl(url);
+/** One fetch attempt under the per-attempt timeout. Transport failures throw. */
+async function fetchOnce(url: string, fetchFn: FetchFunction): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-  let response: Response;
   try {
-    response = await fetchFn(url, { redirect: 'error', signal: controller.signal });
+    return await fetchFn(url, { redirect: 'error', signal: controller.signal });
   } catch (error) {
     throw new CardFetchError(
       `fetch failed: ${error instanceof Error ? error.message.slice(0, 120) : String(error)}`,
     );
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/**
+ * Fetch the card at exactly `url` (the on-chain string, untouched).
+ * Retries the request once on transport failure; rejects redirects,
+ * non-200 statuses, oversized bodies, and non-JSON.
+ */
+export async function fetchCard(url: string, fetchFn: FetchFunction = fetch): Promise<FetchedCard> {
+  assertPinnedHttpsUrl(url);
+  let response: Response | null = null;
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < FETCH_ATTEMPTS; attempt += 1) {
+    try {
+      response = await fetchOnce(url, fetchFn);
+      break;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  if (response === null) {
+    throw lastError instanceof Error ? lastError : new CardFetchError('fetch failed');
   }
   if (response.status !== 200) {
     throw new CardFetchError(`unexpected HTTP status ${response.status}`);
