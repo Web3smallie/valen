@@ -217,7 +217,7 @@
         "bindingTx": "209dc1376379c89c0adc7a99f9f6fdc55ea879f68f9bdf3411dca78a3efd5c38",
         "note": "Key controls all 11 Arc contracts above. Registry echoes the compressed form; identity is the x-coordinate."
       },
-      "registration": "UNREGISTERED: pre-mint card (tokenAddress null). Register via CIS-8004, then regenerate with the token id and re-pin the hash."
+      "registration": "REGISTERED: Valen Agent Card registered through Concordium CIS-8004 with active CIS-8 badge, token ID 1507."
     }
   }
 }
