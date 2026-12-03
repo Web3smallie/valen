@@ -101,6 +101,18 @@ export async function handlePrepareLoan(args: PrepareLoanArgs, deps: ToolDeps): 
     warnings.push('Recipient-approval check unavailable; submitter must verify approvals before signing.');
   }
 
+  const signingNote =
+    `Unsigned requestLoan for agent ${String(proposal.agentId ?? '')}: ` +
+    `principal ${String(proposal.principal ?? '')} to ${deps.loanRegistryAddress} ` +
+    `on chain ${deps.chainId} (value ${prepared.data.value}). ` +
+    (warnings.length === 0 ? 'No warnings. ' : `Warnings: ${warnings.join('; ').slice(0, 500)} `) +
+    'Human: verify the echo above. Simulate read-only first: ' +
+    `cast call --from ${proposal.creditWallet} ${deps.loanRegistryAddress} ${prepared.data.calldata} ` +
+    `--rpc-url <ARC_TESTNET_RPC_URL> --chain-id ${deps.chainId}; ` +
+    'then sign and submit with your own keystore: ' +
+    `cast send ${deps.loanRegistryAddress} ${prepared.data.calldata} ` +
+    `--rpc-url <ARC_TESTNET_RPC_URL> --account <KEYSTORE_NAME> --chain-id ${deps.chainId}`;
+
   return {
     to: deps.loanRegistryAddress,
     calldata: prepared.data.calldata,
@@ -132,6 +144,7 @@ export async function handlePrepareLoan(args: PrepareLoanArgs, deps: ToolDeps): 
     },
     warnings,
     note: prepared.data.note,
+    signingNote,
     arcBlockNumber: block.toString(),
     arcBlockTag: 'finalized' as const,
   };

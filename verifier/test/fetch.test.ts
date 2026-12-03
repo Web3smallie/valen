@@ -90,4 +90,38 @@ describe('fetchCard', () => {
     ).rejects.toThrowError(CardFetchError);
     expect(called).toBe(false);
   });
+
+  it('retries once after a transport failure, then succeeds', async () => {
+    let calls = 0;
+    const flaky = async (): Promise<Response> => {
+      calls += 1;
+      if (calls === 1) {
+        throw new Error('socket hang up');
+      }
+      return textResponse('{"name":"Valen"}');
+    };
+    const fetched = await fetchCard(PINNED, flaky);
+    expect(calls).toBe(2);
+    expect(fetched.json).toEqual({ name: 'Valen' });
+  });
+
+  it('fails after two transport failures', async () => {
+    let calls = 0;
+    const failing = async (): Promise<Response> => {
+      calls += 1;
+      throw new Error('socket hang up');
+    };
+    await expect(fetchCard(PINNED, failing)).rejects.toThrowError(CardFetchError);
+    expect(calls).toBe(2);
+  });
+
+  it('does not retry deterministic rejections', async () => {
+    let calls = 0;
+    const notFound = async (): Promise<Response> => {
+      calls += 1;
+      return textResponse('nope', 404);
+    };
+    await expect(fetchCard(PINNED, notFound)).rejects.toThrowError(CardFetchError);
+    expect(calls).toBe(1);
+  });
 });
