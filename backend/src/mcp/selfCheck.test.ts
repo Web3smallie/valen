@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vitest';
 import type { Address, Hex } from 'viem';
 import type { ArcFinalityReader } from './chain.js';
-import { runSelfCheck, StartupError, EXPECTED_CHAIN_ID } from './selfCheck.js';
+import { runSelfCheck, StartupError, EXPECTED_CHAIN_ID, formatRpcFailure } from './selfCheck.js';
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), 'testdata');
 const V3 = readFileSync(join(dir, 'loanRegistryV3.hex'), 'utf8').trim();
@@ -68,17 +68,111 @@ describe('runSelfCheck', () => {
     expect(message).toContain('no bytecode');
   });
 
-  it('refuses when the RPC is unreachable', async () => {
+  it('refuses when the RPC is unreachable (production backoff)', async () => {
+    let attempts = 0;
     const message = await reasonOf(() =>
       runSelfCheck(
         stubReader({
           getChainId: async () => {
+            attempts += 1;
             throw new Error('fetch failed');
           },
         }),
       ),
     );
     expect(message).toContain('Arc RPC unavailable');
+    expect(attempts).toBe(3);
+  });
+
+  it('rides out a transient RPC blip, then succeeds', async () => {
+    let attempts = 0;
+    const result = await runSelfCheck(
+      stubReader({
+        getChainId: async () => {
+          attempts += 1;
+          if (attempts < 3) {
+            throw new Error('fetch failed');
+          }
+          return EXPECTED_CHAIN_ID;
+        },
+      }),
+      { retryDelaysMs: [1, 1] },
+    );
+    expect(result.chainId).toBe(5042002);
+    expect(attempts).toBe(3);
+  });
+
+  it('gives up after delays run out and reports the last failure', async () => {
+    let attempts = 0;
+    const message = await reasonOf(
+      () =>
+        runSelfCheck(
+          stubReader({
+            getFinalizedBlockNumber: async () => {
+              attempts += 1;
+              throw new Error('boom-finalized');
+            },
+          }),
+          { retryDelaysMs: [1, 1] },
+        ),
+    );
+    expect(message).toBe('Arc RPC unavailable during startup self-check: boom-finalized');
+    expect(attempts).toBe(3);
+  });
+
+  it('does not retry semantic refusals (wrong chain fails fast)', async () => {
+    let attempts = 0;
+    const message = await reasonOf(() =>
+      runSelfCheck(
+        stubReader({
+          getChainId: async () => {
+            attempts += 1;
+            return 1;
+          },
+        }),
+        { retryDelaysMs: [1, 1] },
+      ),
+    );
+    expect(message).toContain('expected Arc 5042002');
+    expect(attempts).toBe(1);
+  });
+
+  it('surfaces the full RPC cause chain (viem-style nesting)', async () => {
+    const root = new Error('HTTP request failed.');
+    const middle = new TypeError('fetch failed');
+    const leaf = Object.assign(new Error('getaddrinfo EAI_AGAIN rpc.testnet.arc.io'), {
+      code: 'EAI_AGAIN',
+    });
+    (middle as { cause?: unknown }).cause = leaf;
+    (root as { cause?: unknown }).cause = middle;
+    const message = await reasonOf(() =>
+      runSelfCheck(
+        stubReader({
+          getChainId: async () => {
+            throw root;
+          },
+        }),
+        { retryDelaysMs: [] },
+      ),
+    );
+    expect(message).toContain('Arc RPC unavailable');
+    expect(message).toContain('TypeError: fetch failed');
+    expect(message).toContain('EAI_AGAIN');
+    expect(message).toContain('getaddrinfo');
+  });
+
+  it('leaves causeless RPC errors byte-identical', async () => {
+    const message = await reasonOf(() =>
+      runSelfCheck(
+        stubReader({
+          getChainId: async () => {
+            throw new Error('boom-plain');
+          },
+        }),
+        { retryDelaysMs: [] },
+      ),
+    );
+    expect(message).toBe('Arc RPC unavailable during startup self-check: boom-plain');
   });
 
   it('rejects a malformed implementation slot', async () => {
@@ -102,5 +196,49 @@ describe('runSelfCheck', () => {
   it('pins the suite to the deployed proxy address (sanity, non-zero)', async () => {
     expect(IMPL).toMatch(/^0x[0-9a-fA-F]{40}$/);
     expect((IMPL as Address).length).toBe(42);
+  });
+});
+
+describe('formatRpcFailure', () => {
+  it('bounds output length', () => {
+    const rendered = formatRpcFailure(new Error(`x${'y'.repeat(2000)}`), 100);
+    expect(rendered.length).toBeLessThanOrEqual(100);
+  });
+
+  it('terminates on cyclic causes', () => {
+    const error = new Error('cycle') as Error & { cause?: unknown };
+    error.cause = error;
+    expect(() => formatRpcFailure(error)).not.toThrow();
+    expect(formatRpcFailure(error)).toContain('cycle');
+  });
+
+  it('renders non-Error throws', () => {
+    expect(formatRpcFailure('plain-string')).toBe('plain-string');
+  });
+
+  it('expands AggregateError.errors (one entry per attempted IP)', async () => {
+    const v6 = Object.assign(new Error('connect ETIMEDOUT 2606:4700::6812:1561:443'), {
+      code: 'ETIMEDOUT',
+    });
+    const v4 = Object.assign(new Error('connect ETIMEDOUT 104.18.20.97:443'), {
+      code: 'ETIMEDOUT',
+    });
+    const aggregate = new AggregateError([v6, v4], '');
+    (aggregate as { code?: unknown }).code = 'ETIMEDOUT';
+    const fetchFailed = new TypeError('fetch failed', { cause: aggregate });
+    const message = await reasonOf(() =>
+      runSelfCheck(
+        stubReader({
+          getChainId: async () => {
+            throw new Error('HTTP request failed.', { cause: fetchFailed });
+          },
+        }),
+        { retryDelaysMs: [] },
+      ),
+    );
+    expect(message).toContain('Arc RPC unavailable');
+    expect(message).toContain('AggregateError [ETIMEDOUT]');
+    expect(message).toContain('[0] Error [ETIMEDOUT]: connect ETIMEDOUT 2606:4700::6812:1561:443');
+    expect(message).toContain('[1] Error [ETIMEDOUT]: connect ETIMEDOUT 104.18.20.97:443');
   });
 });
