@@ -4,12 +4,14 @@
  *
  * Fail-closed: any mismatch or unreachable RPC exits the process with
  * a message naming the variable, expected and actual values, and the
- * remediation. Transport failures (RPC down) are retried once, then
- * reported distinctly from invalid configuration.
+ * remediation. Transport failures (rate limits, blips) retry per call
+ * with backoff, then report distinctly from invalid configuration —
+ * retrying the failed call only, never the whole run.
  *
- * Cost: ~47 sequential read-only RPC calls, ~3-6s on a warm testnet
- * RPC (measured: 25 sequential reads ≈ 2.4s; parallel batches were
- * slower against the public endpoint, so calls stay sequential).
+ * Cost: ~47 sequential read-only RPC calls, ~20-25s with pacing
+ * (400ms between calls keeps boot under the rate limit; parallel
+ * batches were both slower and limit-tripping, so calls stay
+ * sequential and spaced).
  */
 import { parseAbi, type Abi, type Address } from "viem";
 import { ConfigError, type Manifest } from "./manifest.js";
@@ -32,6 +34,19 @@ export interface ValidationRpc {
     functionName: string;
     args?: readonly unknown[];
   }): Promise<unknown>;
+  /**
+   * One batched read for many independent getters (Multicall3 under the
+   * hood in production). Returns one outcome per entry, in order; a
+   * per-entry failure degrades to ok:false, while transport errors throw.
+   */
+  batchRead(
+    calls: ReadonlyArray<{
+      address: Address;
+      abi: Abi;
+      functionName: string;
+      args?: readonly unknown[];
+    }>
+  ): Promise<Array<{ ok: boolean; value?: unknown }>>;
 }
 
 export interface ValidationReport {
@@ -41,7 +56,22 @@ export interface ValidationReport {
 }
 
 const CALL_TIMEOUT_MS = 10_000;
-const RETRY_DELAY_MS = 1_000;
+/** Per-call backoff on transport errors: 3 attempts, then RpcUnavailableError. */
+const RETRY_DELAYS_MS = [1000, 2500];
+/**
+ * Pacing between validation reads. The public testnet RPC rate-limits
+ * burst traffic (HTTP 429); spacing the ~47 boot checks keeps validation
+ * under the limit instead of tripping it. Overridable for tests (0) or
+ * stricter endpoints via VALEN_VALIDATE_PACING_MS.
+ */
+function pacingMs(): number {
+  const raw = process.env.VALEN_VALIDATE_PACING_MS;
+  if (raw !== undefined && raw !== "") {
+    const parsed = Number.parseInt(raw, 10);
+    if (Number.isInteger(parsed) && parsed >= 0) return parsed;
+  }
+  return 400;
+}
 
 const ERC1967_IMPL_SLOT =
   "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
@@ -85,33 +115,43 @@ export async function validateDeployment(
   rpc: ValidationRpc,
   manifest: Manifest
 ): Promise<ValidationReport> {
-  const run = async (): Promise<ValidationReport> => {
+  {
     let checks = 0;
     const c = manifest.contracts;
 
-    const call = async <T>(what: string, p: Promise<T>): Promise<T> => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        return await Promise.race([
-          p,
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(
-              () => reject(new Error(`timed out after ${CALL_TIMEOUT_MS}ms: ${what}`)),
-              CALL_TIMEOUT_MS
-            );
-          }),
-        ]);
-      } catch (err: unknown) {
-        if (isTransportError(err)) {
-          const detail = err instanceof Error ? err.message : String(err);
-          throw new RpcUnavailableError(
-            `RPC unavailable during ${what}: ${detail}. ` +
-              `Check ARC_TESTNET_RPC_URL and retry.`
-          );
+    const call = async <T>(what: string, make: () => Promise<T>): Promise<T> => {
+      for (let attempt = 0; ; attempt += 1) {
+        const pacing = pacingMs();
+        if (pacing > 0) {
+          await sleep(pacing);
         }
-        throw err;
-      } finally {
-        clearTimeout(timer);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          return await Promise.race([
+            make(),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(
+                () => reject(new Error(`timed out after ${CALL_TIMEOUT_MS}ms: ${what}`)),
+                CALL_TIMEOUT_MS
+              );
+            }),
+          ]);
+        } catch (err: unknown) {
+          if (isTransportError(err) && attempt < RETRY_DELAYS_MS.length) {
+            await sleep(RETRY_DELAYS_MS[attempt] as number);
+            continue;
+          }
+          if (isTransportError(err)) {
+            const detail = err instanceof Error ? err.message : String(err);
+            throw new RpcUnavailableError(
+              `RPC unavailable during ${what}: ${detail}. ` +
+                `Check ARC_TESTNET_RPC_URL and retry.`
+            );
+          }
+          throw err;
+        } finally {
+          clearTimeout(timer);
+        }
       }
     };
 
@@ -120,7 +160,7 @@ export async function validateDeployment(
     };
 
     // 1. The RPC must serve the manifest's chain.
-    const chainId = await call("eth_chainId", rpc.getChainId());
+    const chainId = await call("eth_chainId", () => rpc.getChainId());
     checks += 1;
     if (chainId !== manifest.chainId) {
       config(
@@ -137,7 +177,7 @@ export async function validateDeployment(
       ["tokens.eurc", manifest.tokens.eurc.address],
     ];
     for (const [key, address] of coded) {
-      const code = await call(`getCode ${key}`, rpc.getBytecode({ address }));
+      const code = await call(`getCode ${key}`, () => rpc.getBytecode({ address }));
       checks += 1;
       if (!code || code === "0x") {
         config(
@@ -150,8 +190,7 @@ export async function validateDeployment(
     // 3. Every proxy must point at its recorded implementation.
     for (const [key, entry] of Object.entries(c)) {
       if (!entry.proxy) continue;
-      const slot = await call(
-        `ERC1967 slot ${key}`,
+      const slot = await call(`ERC1967 slot ${key}`, () =>
         rpc.getStorageAt({ address: entry.address, slot: ERC1967_IMPL_SLOT })
       );
       checks += 1;
@@ -200,26 +239,27 @@ export async function validateDeployment(
       { label: "activityAttester.creditRegistry", address: c.activityAttester.address, getter: "creditRegistry", expected: c.creditRegistry.address },
       { label: "collateralVault.registry", address: c.collateralVault.address, getter: "registry", expected: c.loanRegistry.address },
     ];
-    for (const link of links) {
-      let actual: unknown;
-      try {
-        actual = await call(
-          `wiring ${link.label}`,
-          rpc.readContract({
-            address: link.address,
-            abi: WIRING_ABI,
-            functionName: link.getter,
-          })
-        );
-      } catch (err: unknown) {
-        if (err instanceof RpcUnavailableError) throw err;
-        const detail = err instanceof Error ? err.message : String(err);
+    // All 21 wiring getters go out as ONE batched request: same checks,
+    // a fraction of the rate-limit budget.
+    const batched = await call("wiring batch", () =>
+      rpc.batchRead(
+        links.map((link) => ({
+          address: link.address,
+          abi: WIRING_ABI,
+          functionName: link.getter,
+        }))
+      )
+    );
+    for (const [index, link] of links.entries()) {
+      const outcome = batched[index];
+      if (outcome === undefined || !outcome.ok) {
         config(
-          `${link.label} read failed on ${link.address}: ${detail}. ` +
+          `${link.label} read failed on ${link.address}. ` +
             `Is the wrong contract deployed at this address?`
         );
       }
       checks += 1;
+      const actual: unknown = outcome.value;
       if (typeof actual !== "string" || !sameAddress(actual, link.expected)) {
         config(
           `Wiring mismatch at ${link.label}: on-chain ${String(actual)} != ` +
@@ -229,8 +269,7 @@ export async function validateDeployment(
     }
 
     // 5. EURC identity: on-chain decimals must match the manifest.
-    const decimals = (await call(
-      "eurc.decimals",
+    const decimals = (await call("eurc.decimals", () =>
       rpc.readContract({
         address: manifest.tokens.eurc.address,
         abi: WIRING_ABI,
@@ -248,8 +287,7 @@ export async function validateDeployment(
     // 6. ABI probe: getDirectDisbursement exists only on V4.
     let probeOk = false;
     try {
-      await call(
-        "abi probe getDirectDisbursement",
+      await call("abi probe getDirectDisbursement", () =>
         rpc.readContract({
           address: c.loanRegistry.address,
           abi: WIRING_ABI,
@@ -279,18 +317,5 @@ export async function validateDeployment(
     }
 
     return { deployment: manifest.deployment, chainId, checks };
-  };
-
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      return await run();
-    } catch (err: unknown) {
-      if (err instanceof RpcUnavailableError && attempt === 0) {
-        await sleep(RETRY_DELAY_MS);
-        continue;
-      }
-      throw err;
-    }
   }
-  throw new RpcUnavailableError("unreachable");
 }

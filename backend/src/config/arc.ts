@@ -11,4 +11,13 @@ export const arcTestnet = defineChain({
   blockExplorers: {
     default: { name: "Arcscan", url: "https://testnet.arcscan.app" },
   },
+  contracts: {
+    // Canonical Multicall3 (verified deployed + functional on Arc Testnet).
+    // Lets REST reads batch many eth_calls into one RPC request, which is
+    // what keeps page loads under the RPC rate limit.
+    multicall3: {
+      address: "0xca11bde05977b3631167028862be2a173976ca11",
+      blockCreated: 1,
+    },
+  },
 });

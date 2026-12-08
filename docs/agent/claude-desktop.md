@@ -71,6 +71,33 @@ Notes:
 3. On failure, read `%APPDATA%\Claude\logs\mcp*.log` (`mcp.log` for
    connection activity; `mcp-server-valen.log` for server stderr).
 
+## Troubleshooting
+
+`[valen-mcp] startup self-check failed: Arc RPC unavailable ...`
+means the server started but WSL could not reach the Arc RPC. Each
+read already retries twice (1s, 2s backoff), so this fires only when
+the endpoint is unreachable for several seconds. Diagnose from
+PowerShell, in order:
+
+1. Rebuild first — Desktop loads `backend/dist`, not `backend/src`,
+   so source-only changes do nothing until you rebuild:
+   `wsl bash -lic 'npm run build --prefix <REPO_PATH>/backend'`.
+2. Confirm the RPC answers from inside WSL:
+   `wsl curl -sS -m 15 -X POST https://rpc.testnet.arc.io/ -H
+   'content-type: application/json' --data
+   '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}'`
+   Expect `{"jsonrpc":"2.0","id":1,"result":"0x4cef52"}`.
+3. Confirm the configured node binary actually runs:
+   `wsl <NODE_PATH> --version` must print a version. A broken
+   install can fail silently (empty output, exit 0), which surfaces
+   as an instant server disconnect with no stderr.
+4. Read the `caused by:` chain in `mcp-server-valen.log`:
+   `EAI_AGAIN` / `ENOTFOUND` is WSL DNS (fix `/etc/resolv.conf`
+   or restart WSL); `ETIMEDOUT` / `ECONNREFUSED` is routing,
+   firewall, or VPN blocking WSL egress. Paste the full chain when
+   asking for help — the top `fetch failed` line alone cannot
+   diagnose the outage.
+
 ## Not verified from here
 
 The Windows launch itself, the exact nvm path on the demo machine,

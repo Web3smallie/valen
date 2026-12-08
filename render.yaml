@@ -1,0 +1,26 @@
+# Valen MCP — public Streamable HTTP endpoint (Render free Web Service).
+# Serves ONLY the MCP server (stdio transport preserved, REST API untouched).
+# Nothing here deploys contracts, creates wallets, or signs anything.
+services:
+  - type: web
+    name: valen-mcp
+    runtime: node
+    rootDir: backend
+    # Fresh-checkout order mirrors CI (.github/workflows/test.yml): the
+    # backend prebuild integrity gate needs verifier/node_modules (pinned
+    # tsc) and a fresh verifier/dist, so install+build the verifier first.
+    # Render checks out the full repo, so ../verifier resolves from rootDir.
+    buildCommand: npm install --prefix ../verifier --no-audit --no-fund && npm run build --prefix ../verifier && npm ci --no-audit --no-fund && npm run build
+    startCommand: npm run mcp:http
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: ARC_TESTNET_RPC_URL
+        value: https://rpc.testnet.arc.io
+      - key: VALEN_MCP_AUTH_TOKEN
+        generateValue: true
+      # Optional: extra Host allowlist entries (comma-separated). Render's
+      # own hostname is picked up automatically; loopback always allowed.
+      # - key: VALEN_MCP_ALLOWED_HOSTS
+      #   value: mcp.example.com

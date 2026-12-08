@@ -1,0 +1,11 @@
+{
+  "name": "valen-local",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Valen local orchestration (backend + frontend). Zero dependencies.",
+  "type": "module",
+  "scripts": {
+    "local:up": "node scripts/local-up.mjs",
+    "local:down": "node scripts/local-down.mjs"
+  }
+}

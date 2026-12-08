@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('../rpc.js', () => ({
   readContract: vi.fn(),
   getLogs: vi.fn(),
+  multicall: vi.fn(),
 }));
 
 import * as rpc from '../rpc.js';
@@ -15,9 +16,12 @@ import { getAgentByWallet, getAgentIdentity, getAgentCredit, getAgentLoans, getA
 const WALLET = '0x786d491fb520f3d9d9c7e62156c879fe52d6921e' as `0x${string}`;
 const ZERO = '0x0000000000000000000000000000000000000000';
 
+const ok = (result: unknown) => ({ status: 'success', result }) as never;
+
 beforeEach(() => {
   vi.mocked(rpc.readContract).mockReset();
   vi.mocked(rpc.getLogs).mockReset();
+  vi.mocked(rpc.multicall).mockReset();
 });
 
 describe('getAgentByWallet', () => {
@@ -69,27 +73,30 @@ describe('getAgentIdentity', () => {
 
 describe('getAgentCredit', () => {
   it('returns 404 for a nonexistent agent without further reads', async () => {
-    vi.mocked(rpc.readContract).mockResolvedValueOnce(ZERO);
+    vi.mocked(rpc.multicall).mockResolvedValueOnce([
+      ok(ZERO),
+      ok(0n),
+      ok([0n, 0n, 0n, false, 0n, 0n]),
+    ]);
     const result = await getAgentCredit(999n);
     expect(result.ok).toBe(false);
-    expect(vi.mocked(rpc.readContract)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(rpc.multicall)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(rpc.readContract)).not.toHaveBeenCalled();
   });
 
   it('keys CreditRegistry reads by agentId and derives totals from on-chain loans', async () => {
+    vi.mocked(rpc.multicall).mockResolvedValueOnce([
+      ok(WALLET),
+      ok(50_000_000n),
+      ok([10_000_000n, 3n, 1n, true, 5_000_000n, 7_000_000n]),
+    ]);
     vi.mocked(rpc.readContract)
-      .mockResolvedValueOnce(WALLET)
-      .mockResolvedValueOnce(50_000_000n)
-      .mockResolvedValueOnce([10_000_000n, 3n, 1n, true, 5_000_000n, 7_000_000n] as const)
+      .mockResolvedValueOnce(3n)
       .mockResolvedValueOnce({ agentId: 1n, borrower: WALLET, principal: 10_000_000n, status: 4 })
       .mockResolvedValueOnce({ agentId: 2n, borrower: WALLET, principal: 99_000_000n, status: 4 })
       .mockResolvedValueOnce({ agentId: 1n, borrower: WALLET, principal: 5_000_000n, status: 5 })
       .mockResolvedValueOnce(4_000_000n)
       .mockResolvedValueOnce(5_500_000n);
-    vi.mocked(rpc.getLogs).mockResolvedValueOnce([
-      { args: { loanId: 0n, borrower: WALLET } },
-      { args: { loanId: 1n, borrower: WALLET } },
-      { args: { loanId: 2n, borrower: WALLET } },
-    ] as never);
     const result = await getAgentCredit(1n);
     expect(result.ok).toBe(true);
     if (result.ok) {
@@ -104,17 +111,18 @@ describe('getAgentCredit', () => {
         defaultedLoans: '1',
       });
     }
-    const calls = vi.mocked(rpc.readContract).mock.calls;
-    expect(calls[1][0]).toMatchObject({ functionName: 'getLimit', args: [1n] });
-    expect(calls[2][0]).toMatchObject({ functionName: 'credits', args: [1n] });
+    const batch = vi.mocked(rpc.multicall).mock.calls[0][0] as ReadonlyArray<{ functionName: string; args: unknown }>;
+    expect(batch[0]).toMatchObject({ functionName: 'agentOwner', args: [1n] });
+    expect(batch[1]).toMatchObject({ functionName: 'getLimit', args: [1n] });
+    expect(batch[2]).toMatchObject({ functionName: 'credits', args: [1n] });
   });
 });
 
 describe('getAgentLoans', () => {
   const OWNER = WALLET;
   it('filters by on-chain agentId and paginates after filtering', async () => {
-    vi.mocked(rpc.getLogs).mockResolvedValueOnce([{ args: { loanId: 0n } }, { args: { loanId: 1n } }] as never);
     vi.mocked(rpc.readContract)
+      .mockResolvedValueOnce(2n)
       .mockResolvedValueOnce({ agentId: 1n, borrower: OWNER, principal: 10_000_000n, status: 4 })
       .mockResolvedValueOnce({ agentId: 2n, borrower: OWNER, principal: 1_000_000n, status: 4 });
     const result = await getAgentLoans(1n, 1, 20);

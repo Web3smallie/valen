@@ -51,6 +51,100 @@ export async function readContract<
   }
 }
 
+export type MulticallEntry = {
+  address: `0x${string}`;
+  abi: Abi;
+  functionName: string;
+  args?: readonly unknown[];
+};
+
+export type MulticallOutcome =
+  | { status: "success"; result: unknown }
+  | { status: "failure"; error: unknown };
+
+/** Transport-pressure signatures worth one more attempt (never reverts). */
+const TRANSIENT_RE =
+  /429|rate limit|rate-limit|fetch failed|failed to fetch|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|timeout|timed out|socket hang up|network error|503|504/i;
+
+const MULTICALL_RETRY_DELAYS_MS = [1500, 4000];
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+function errorText(error: unknown): string {
+  if (error instanceof Error) return `${error.name}: ${error.message}`;
+  return String(error);
+}
+
+/**
+ * Batch independent reads into ONE RPC request via Multicall3. Entries
+ * default to allowFailure so one reverting read degrades instead of
+ * failing the batch — callers map failures explicitly (same philosophy
+ * as the reserve-availability rule).
+ *
+ * One subtlety: when the aggregate call itself hits transport pressure
+ * (e.g. HTTP 429), viem smears that single failure across EVERY entry
+ * as a per-entry failure. Retrying a genuine revert storm would be
+ * pointless, so only an all-failed batch whose errors all look
+ * transient is retried (bounded); anything else returns as-is, and a
+ * transport throw surfaces as RpcError(502).
+ */
+export async function multicall(
+  entries: readonly MulticallEntry[],
+  opts: { blockNumber?: bigint } = {}
+): Promise<MulticallOutcome[]> {
+  const attempt = async (): Promise<MulticallOutcome[]> => {
+    const results = await publicClient.multicall({
+      contracts: entries.map((entry) => ({
+        address: entry.address,
+        abi: entry.abi,
+        functionName: entry.functionName,
+        args: entry.args,
+      })) as Parameters<typeof publicClient.multicall>[0]["contracts"],
+      allowFailure: true,
+      ...(opts.blockNumber !== undefined ? { blockNumber: opts.blockNumber } : {}),
+    });
+    return results.map((entry) =>
+      entry.status === "success"
+        ? { status: "success" as const, result: entry.result }
+        : { status: "failure" as const, error: entry.error }
+    );
+  };
+  const smearedPressure = (outcomes: MulticallOutcome[]): boolean =>
+    outcomes.length > 0 &&
+    outcomes.every(
+      (outcome) => outcome.status === "failure" && TRANSIENT_RE.test(errorText(outcome.error))
+    );
+  for (let retry = 0; ; retry += 1) {
+    try {
+      const outcomes = await attempt();
+      if (retry < MULTICALL_RETRY_DELAYS_MS.length && smearedPressure(outcomes)) {
+        await sleep(MULTICALL_RETRY_DELAYS_MS[retry] as number);
+        continue;
+      }
+      if (smearedPressure(outcomes)) {
+        throw new RpcError(
+          `Multicall batch failed after ${retry + 1} attempts (rate limiting?): ${errorText(
+            (outcomes[0] as { status: "failure"; error: unknown }).error
+          ).slice(0, 200)}`,
+          502
+        );
+      }
+      return outcomes;
+    } catch (err: unknown) {
+      if (err instanceof RpcError) throw err;
+      if (retry < MULTICALL_RETRY_DELAYS_MS.length && TRANSIENT_RE.test(errorText(err))) {
+        await sleep(MULTICALL_RETRY_DELAYS_MS[retry] as number);
+        continue;
+      }
+      const msg = errorText(err);
+      throw new RpcError(`RPC error: ${msg}`, 502);
+    }
+  }
+}
+
 /** getLogs wrapper with a sensible block range fallback. */
 export async function getLogs(params: Parameters<typeof publicClient.getLogs>[0]) {
   try {

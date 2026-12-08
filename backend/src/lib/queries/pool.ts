@@ -9,7 +9,7 @@
 import { contracts } from '../../config/contracts.js';
 import { LiquidityPoolAbi } from '../../abis/LiquidityPool.js';
 import { ReservePoolAbi } from '../../abis/ReservePool.js';
-import { readContract } from '../rpc.js';
+import { RpcError, multicall } from '../rpc.js';
 import { formatUnits6 } from '../format.js';
 import type { QueryOpts } from './types.js';
 
@@ -36,82 +36,71 @@ export interface PoolStatus {
 }
 
 export async function getPoolStatus(opts: QueryOpts = {}): Promise<PoolStatus> {
-  const [
-    idleLedger,
-    totalDeployed,
-    totalAssets,
-    sharePrice,
-    totalShares,
-    activeLoanCount,
-    maxActiveLoans,
-    initializedLiquidity,
-  ] = await Promise.all([
-    readContract({
+  // One RPC request for all nine reads (Multicall3): page loads must not
+  // fan out into parallel eth_calls against a rate-limited endpoint.
+  if (opts.pin !== undefined && !("blockNumber" in opts.pin)) {
+    throw new Error("getPoolStatus: blockTag pins are not supported; resolve to a blockNumber first");
+  }
+  const pin = opts.pin !== undefined ? { blockNumber: opts.pin.blockNumber } : {};
+  const outcomes = await multicall(
+    [
+      'idleLedger',
+      'totalDeployed',
+      'totalAssets',
+      'sharePrice',
+      'totalShares',
+      'activeLoanCount',
+      'maxActiveLoans',
+      'initializedLiquidity',
+    ].map((functionName) => ({
       address: contracts.liquidityPool,
       abi: LiquidityPoolAbi,
-      functionName: 'idleLedger',
-      ...(opts.pin ?? {}),
-    }) as Promise<bigint>,
-    readContract({
-      address: contracts.liquidityPool,
-      abi: LiquidityPoolAbi,
-      functionName: 'totalDeployed',
-      ...(opts.pin ?? {}),
-    }) as Promise<bigint>,
-    readContract({
-      address: contracts.liquidityPool,
-      abi: LiquidityPoolAbi,
-      functionName: 'totalAssets',
-      ...(opts.pin ?? {}),
-    }) as Promise<bigint>,
-    readContract({
-      address: contracts.liquidityPool,
-      abi: LiquidityPoolAbi,
-      functionName: 'sharePrice',
-      ...(opts.pin ?? {}),
-    }) as Promise<bigint>,
-    readContract({
-      address: contracts.liquidityPool,
-      abi: LiquidityPoolAbi,
-      functionName: 'totalShares',
-      ...(opts.pin ?? {}),
-    }) as Promise<bigint>,
-    readContract({
-      address: contracts.liquidityPool,
-      abi: LiquidityPoolAbi,
-      functionName: 'activeLoanCount',
-      ...(opts.pin ?? {}),
-    }) as Promise<bigint>,
-    readContract({
-      address: contracts.liquidityPool,
-      abi: LiquidityPoolAbi,
-      functionName: 'maxActiveLoans',
-      ...(opts.pin ?? {}),
-    }) as Promise<bigint>,
-    readContract({
-      address: contracts.liquidityPool,
-      abi: LiquidityPoolAbi,
-      functionName: 'initializedLiquidity',
-      ...(opts.pin ?? {}),
-    }) as Promise<boolean>,
-  ]);
+      functionName,
+    })),
+    pin
+  );
+  const read = (index: number, name: string): bigint | boolean => {
+    const outcome = outcomes[index];
+    if (outcome === undefined || outcome.status !== 'success') {
+      throw new RpcError(`Pool read failed: ${name}`, 502);
+    }
+    return outcome.result as bigint | boolean;
+  };
+  const idleLedger = read(0, 'idleLedger') as bigint;
+  const totalDeployed = read(1, 'totalDeployed') as bigint;
+  const totalAssets = read(2, 'totalAssets') as bigint;
+  const sharePrice = read(3, 'sharePrice') as bigint;
+  const totalShares = read(4, 'totalShares') as bigint;
+  const activeLoanCount = read(5, 'activeLoanCount') as bigint;
+  const maxActiveLoans = read(6, 'maxActiveLoans') as bigint;
+  const initializedLiquidity = read(7, 'initializedLiquidity') as boolean;
 
+  // ReservePool lives outside the pool batch: its failure must degrade to
+  // explicit unavailability, never fail the whole response.
   let reserve: ReserveState = { available: false, balance: null, balanceFormatted: null };
   try {
-    const reserveBalance = (await readContract({
-      address: contracts.reservePool,
-      abi: ReservePoolAbi,
-      functionName: 'totalContributed',
-      ...(opts.pin ?? {}),
-    })) as bigint;
-    reserve = {
-      available: true,
-      balance: reserveBalance.toString(),
-      balanceFormatted: formatUnits6(reserveBalance),
-    };
+    const [reserveOutcome] = await multicall(
+      [
+        {
+          address: contracts.reservePool,
+          abi: ReservePoolAbi,
+          functionName: 'totalContributed',
+        },
+      ],
+      pin
+    );
+    if (reserveOutcome !== undefined && reserveOutcome.status === 'success') {
+      const reserveBalance = reserveOutcome.result as bigint;
+      reserve = {
+        available: true,
+        balance: reserveBalance.toString(),
+        balanceFormatted: formatUnits6(reserveBalance),
+      };
+    }
+    // A failed reserve entry (or missing pool wiring) reports
+    // unavailability explicitly instead of substituting a zero balance.
   } catch {
-    // ReservePool not configured or unreadable: report unavailability
-    // explicitly instead of substituting a zero balance.
+    // Transport-level failure: same explicit unavailability.
   }
 
   return {

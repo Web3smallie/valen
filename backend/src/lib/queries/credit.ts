@@ -9,7 +9,7 @@ import { AgentRegistryAbi } from '../../abis/AgentRegistry.js';
 import { CreditRegistryAbi } from '../../abis/CreditRegistry.js';
 import { LoanRegistryAbi } from '../../abis/LoanRegistry.js';
 import { RevenueRouterAbi } from '../../abis/RevenueRouter.js';
-import { readContract } from '../rpc.js';
+import { RpcError, multicall, readContract } from '../rpc.js';
 import type { LoanViewLite } from '../loanEvents.js';
 import { fetchAllLoanIds, fetchLoanViews, fetchAgentLoanStats } from '../loanEvents.js';
 import { formatUnits6 } from '../format.js';
@@ -121,35 +121,38 @@ export async function getAgentCreditCore(
   agentId: bigint,
   opts: QueryOpts = {},
 ): Promise<QueryResult<AgentCreditCore>> {
-  const owner = (await readContract({
-    address: contracts.agentRegistry,
-    abi: AgentRegistryAbi,
-    functionName: 'agentOwner',
-    ...(opts.pin ?? {}),
-    args: [agentId],
-  })) as string;
+  if (opts.pin !== undefined && !('blockNumber' in opts.pin)) {
+    throw new Error('getAgentCreditCore: blockTag pins are not supported; resolve to a blockNumber first');
+  }
+  const pin = opts.pin !== undefined ? { blockNumber: opts.pin.blockNumber } : {};
+  // One RPC request for all three reads (Multicall3) instead of three
+  // parallel eth_calls against a rate-limited endpoint.
+  const [ownerOutcome, limitOutcome, creditsOutcome] = await multicall(
+    [
+      { address: contracts.agentRegistry, abi: AgentRegistryAbi, functionName: 'agentOwner', args: [agentId] },
+      { address: contracts.creditRegistry, abi: CreditRegistryAbi, functionName: 'getLimit', args: [agentId] },
+      { address: contracts.creditRegistry, abi: CreditRegistryAbi, functionName: 'credits', args: [agentId] },
+    ],
+    pin
+  );
+  if (ownerOutcome === undefined || ownerOutcome.status !== 'success') {
+    throw new RpcError('Agent read failed: agentOwner', 502);
+  }
+  const owner = ownerOutcome.result as string;
 
   if (!owner || owner === ZERO_ADDRESS) {
     return fail(404, { error: `Agent ${agentId} does not exist` });
   }
 
   // CreditRegistry is keyed by agentId (uint256), not by wallet address.
-  const [limit, credits] = await Promise.all([
-    readContract({
-      address: contracts.creditRegistry,
-      abi: CreditRegistryAbi,
-      functionName: 'getLimit',
-      ...(opts.pin ?? {}),
-      args: [agentId],
-    }) as Promise<bigint>,
-    readContract({
-      address: contracts.creditRegistry,
-      abi: CreditRegistryAbi,
-      functionName: 'credits',
-      ...(opts.pin ?? {}),
-      args: [agentId],
-    }) as Promise<readonly [bigint, bigint, bigint, boolean, bigint, bigint]>,
-  ]);
+  if (limitOutcome === undefined || limitOutcome.status !== 'success') {
+    throw new RpcError('Agent read failed: getLimit', 502);
+  }
+  if (creditsOutcome === undefined || creditsOutcome.status !== 'success') {
+    throw new RpcError('Agent read failed: credits', 502);
+  }
+  const limit = limitOutcome.result as bigint;
+  const credits = creditsOutcome.result as readonly [bigint, bigint, bigint, boolean, bigint, bigint];
 
   // credits returns AgentCredit: (currentLimit, loansRepaid, loansDefaulted,
   // exists, activityLimit, activityAttested).

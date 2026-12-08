@@ -6,6 +6,7 @@
  * Does NOT expose deployer-only operations (fund, release, attest) as routes.
  */
 import Fastify from "fastify";
+import type { Address } from "viem";
 import { startLoanEventListeners } from "./listeners/loanEvents.js";
 import { agentRoutes }     from "./routes/agents.js";
 import { loanRoutes }      from "./routes/loans.js";
@@ -19,6 +20,7 @@ import { ValidationError } from "./lib/format.js";
 import { RpcError }        from "./lib/rpc.js";
 import { manifest }        from "./config/contracts.js";
 import { publicClient }    from "./chain/publicClient.js";
+import { multicall }       from "./lib/rpc.js";
 import { validateDeployment, type ValidationRpc } from "./config/validate.js";
 
 const PORT = parseInt(process.env.PORT ?? "3000", 10);
@@ -30,10 +32,25 @@ const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "info" } });
 // Proves the manifest describes the chain the RPC serves before accepting
 // traffic. Any mismatch or unreachable RPC exits before listening.
 try {
-  const report = await validateDeployment(
-    publicClient as unknown as ValidationRpc,
-    manifest
-  );
+  const validationRpc: ValidationRpc = {
+    getChainId: () => publicClient.getChainId(),
+    getBytecode: (args) => publicClient.getBytecode(args),
+    getStorageAt: (args: { address: Address; slot: string }) =>
+      publicClient.getStorageAt({
+        address: args.address,
+        slot: args.slot as `0x${string}`,
+      }) as Promise<string>,
+    readContract: (args) => publicClient.readContract(args as never) as Promise<unknown>,
+    batchRead: async (calls) => {
+      const outcomes = await multicall(
+        calls.map((entry) => ({ address: entry.address, abi: entry.abi, functionName: entry.functionName }))
+      );
+      return outcomes.map((outcome) =>
+        outcome.status === "success" ? { ok: true as const, value: outcome.result } : { ok: false as const }
+      );
+    },
+  };
+  const report = await validateDeployment(validationRpc, manifest);
   app.log.info(
     `deployment "${report.deployment}" verified: ${report.checks} checks on chain ${report.chainId}`
   );
