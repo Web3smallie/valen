@@ -7,6 +7,8 @@ services:
   - type: web
     name: valen-mcp
     runtime: node
+    # Free tier must be explicit: omitting plan defaults to Starter ($7/mo).
+    plan: free
     rootDir: backend
     # Fresh-checkout order mirrors CI (.github/workflows/test.yml): the
     # backend prebuild integrity gate needs verifier/node_modules (pinned
@@ -29,6 +31,8 @@ services:
   - type: web
     name: valen-backend
     runtime: node
+    # Free tier must be explicit: omitting plan defaults to Starter ($7/mo).
+    plan: free
     rootDir: backend
     # Same verifier-first order as valen-mcp: the backend prebuild
     # integrity gate needs verifier/node_modules (pinned tsc) and a fresh
