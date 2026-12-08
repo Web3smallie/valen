@@ -6,7 +6,28 @@
 
 const BASE = import.meta.env.VITE_API_BASE ?? '/api'
 
-async function get<T>(path: string): Promise<T> {
+/**
+ * Response cache + in-flight deduplication. The backend serves live chain
+ * data, so entries live only CACHE_TTL_MS; within that window, remounts
+ * (navigation, React StrictMode double-invoke) reuse instead of refetching,
+ * and concurrent identical requests share one promise. Every entry still
+ * resolves through to live data — nothing is served stale past the TTL.
+ * Manual refresh bumps the generation via invalidateApiCache(), which
+ * retires all entries so the next fetch is always fresh.
+ */
+const CACHE_TTL_MS = 15000
+const CACHE_MAX_ENTRIES = 100
+
+let generation = 0
+const cache = new Map<string, { at: number; data: unknown }>()
+const inflight = new Map<string, Promise<unknown>>()
+
+/** Retire all cached entries; the next fetch of every path goes to network. */
+export function invalidateApiCache(): void {
+  generation += 1
+}
+
+async function fetchOnce<T>(path: string): Promise<T> {
   const res = await fetch(`${BASE}${path}`)
   if (!res.ok) {
     let msg = `HTTP ${res.status}`
@@ -14,6 +35,32 @@ async function get<T>(path: string): Promise<T> {
     throw new Error(msg)
   }
   return res.json() as Promise<T>
+}
+
+async function get<T>(path: string): Promise<T> {
+  const key = `${generation}:${path}`
+  const hit = cache.get(key)
+  if (hit !== undefined && Date.now() - hit.at < CACHE_TTL_MS) {
+    return hit.data as T
+  }
+  const ongoing = inflight.get(key)
+  if (ongoing !== undefined) {
+    return ongoing as Promise<T>
+  }
+  const task = fetchOnce<T>(path).then(
+    (data) => {
+      if (cache.size >= CACHE_MAX_ENTRIES) cache.clear()
+      cache.set(key, { at: Date.now(), data })
+      inflight.delete(key)
+      return data
+    },
+    (error: unknown) => {
+      inflight.delete(key)
+      throw error
+    },
+  )
+  inflight.set(key, task)
+  return task
 }
 
 // ── Response types ──────────────────────────────────────────────────────────

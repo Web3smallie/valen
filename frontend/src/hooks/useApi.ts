@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { invalidateApiCache } from '@/lib/api'
 
 type Status = 'idle' | 'loading' | 'success' | 'error'
 
@@ -21,7 +22,14 @@ export function useApi<T>(fetcher: () => Promise<T>, deps: unknown[] = []) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps)
 
+  // Manual refresh always bypasses the response cache: retire every entry
+  // first so this fetch (and any it races) goes to live backend data.
+  const refetch = useCallback(async () => {
+    invalidateApiCache()
+    await run()
+  }, [run])
+
   useEffect(() => { run() }, [run])
 
-  return { data, status, error, refetch: run, isLoading: status === 'loading', isError: status === 'error' }
+  return { data, status, error, refetch, isLoading: status === 'loading', isError: status === 'error' }
 }
