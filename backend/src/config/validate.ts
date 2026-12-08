@@ -6,7 +6,10 @@
  * a message naming the variable, expected and actual values, and the
  * remediation. Transport failures (rate limits, blips) retry per call
  * with backoff, then report distinctly from invalid configuration —
- * retrying the failed call only, never the whole run.
+ * retrying the failed call only, never the whole run. The boot entry
+ * additionally retries the whole run on transport failure
+ * (validateDeploymentWithRetry: 3 attempts, 10s apart) before the
+ * process exits closed.
  *
  * Cost: ~47 sequential read-only RPC calls, ~20-25s with pacing
  * (400ms between calls keeps boot under the rate limit; parallel
@@ -318,4 +321,45 @@ export async function validateDeployment(
 
     return { deployment: manifest.deployment, chainId, checks };
   }
+}
+
+/** Whole-run validation attempts at boot: ride out a startup blip, then fail closed. */
+export const STARTUP_VALIDATE_ATTEMPTS = 3;
+/** Delay between whole-run validation attempts. */
+export const STARTUP_VALIDATE_RETRY_DELAY_MS = 10_000;
+
+export interface ValidateRetryOptions {
+  readonly attempts?: number;
+  readonly delayMs?: number;
+  readonly sleep?: (ms: number) => Promise<void>;
+  readonly onRetry?: (attempt: number, attempts: number, error: unknown) => void;
+}
+
+/**
+ * Run validateDeployment with whole-run retries on transport failure.
+ * RpcUnavailableError (rate limits, blips) retries up to `attempts` times with `delayMs` between runs; anything else
+ * (configuration mismatches) fails fast with no retry, matching the
+ * per-call policy inside validateDeployment. Still fail-closed: when
+ * every attempt fails, the last error propagates to the caller.
+ */
+export async function validateDeploymentWithRetry(
+  rpc: ValidationRpc,
+  manifest: Manifest,
+  options: ValidateRetryOptions = {}
+): Promise<ValidationReport> {
+  const attempts = Math.max(1, options.attempts ?? STARTUP_VALIDATE_ATTEMPTS);
+  const delayMs = options.delayMs ?? STARTUP_VALIDATE_RETRY_DELAY_MS;
+  const sleepFn = options.sleep ?? sleep;
+  let lastError: unknown = undefined;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await validateDeployment(rpc, manifest);
+    } catch (error: unknown) {
+      lastError = error;
+      if (!(error instanceof RpcUnavailableError) || attempt === attempts) throw error;
+      options.onRetry?.(attempt, attempts, error);
+      await sleepFn(delayMs);
+    }
+  }
+  throw lastError;
 }

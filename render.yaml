@@ -1,6 +1,8 @@
-# Valen MCP — public Streamable HTTP endpoint (Render free Web Service).
-# Serves ONLY the MCP server (stdio transport preserved, REST API untouched).
-# Nothing here deploys contracts, creates wallets, or signs anything.
+# Valen on Render (free tier): MCP API, backend REST API, frontend dashboard.
+# - valen-mcp: public authenticated Streamable HTTP endpoint (MCP tools).
+# - valen-backend: public read-only REST API + loan preparation (Fastify).
+# - valen-frontend: static dashboard (Vite build) with SPA fallback.
+# Nothing here deploys contracts, creates wallets, signs anything, or holds keys.
 services:
   - type: web
     name: valen-mcp
@@ -24,3 +26,42 @@ services:
       # own hostname is picked up automatically; loopback always allowed.
       # - key: VALEN_MCP_ALLOWED_HOSTS
       #   value: mcp.example.com
+  - type: web
+    name: valen-backend
+    runtime: node
+    rootDir: backend
+    # Same verifier-first order as valen-mcp: the backend prebuild
+    # integrity gate needs verifier/node_modules (pinned tsc) and a fresh
+    # verifier/dist, so install+build the verifier first.
+    buildCommand: npm install --prefix ../verifier --no-audit --no-fund && npm run build --prefix ../verifier && npm ci --no-audit --no-fund && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: ARC_TESTNET_RPC_URL
+        value: https://rpc.testnet.arc.io
+      - key: DEPLOYMENT
+        value: arc-testnet
+      # Exact-origin CORS allowlist for the dashboard (comma-separated, no wildcard).
+      - key: VALEN_CORS_ORIGINS
+        value: https://valen-frontend.onrender.com
+      # Hosted API serves reads only: skip the console event watchers (baseline RPC load).
+      - key: VALEN_DISABLE_LISTENERS
+        value: "1"
+  - type: web
+    name: valen-frontend
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci --no-audit --no-fund && npm run build
+    staticPublishPath: dist
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # Baked into the build at deploy time: the dashboard calls this backend origin.
+      - key: VITE_API_BASE
+        value: https://valen-backend.onrender.com

@@ -8,6 +8,7 @@ import type { Abi, Address } from "viem";
 import { ConfigError, type Manifest } from "../config/manifest.js";
 import {
   validateDeployment,
+  validateDeploymentWithRetry,
   RpcUnavailableError,
   type ValidationRpc,
 } from "../config/validate.js";
@@ -254,5 +255,92 @@ describe("validateDeployment transport handling", () => {
       await expect(validateDeployment(stub, m)).rejects.toThrow(RpcUnavailableError);
     },
     20000
+  );
+});
+
+describe("validateDeploymentWithRetry whole-run attempts", () => {
+  it(
+    "succeeds after transient whole-run failures with 10s spacing",
+    async () => {
+      const m = fixtureManifest();
+      const stub = healthyStub(m);
+      // Each failing run burns 3 internal getChainId attempts before the
+      // run surfaces RpcUnavailableError; the third run then succeeds.
+      let calls = 0;
+      stub.getChainId = vi.fn(async () => {
+        calls += 1;
+        if (calls <= 6) throw new Error("fetch failed");
+        return m.chainId;
+      });
+      const delays: number[] = [];
+      const retries: Array<[number, number]> = [];
+      const report = await validateDeploymentWithRetry(stub, m, {
+        sleep: async (ms) => {
+          delays.push(ms);
+        },
+        onRetry: (attempt, attempts) => {
+          retries.push([attempt, attempts]);
+        },
+      });
+      expect(report.chainId).toBe(5042002);
+      expect(delays).toEqual([10000, 10000]);
+      expect(retries).toEqual([
+        [1, 3],
+        [2, 3],
+      ]);
+    },
+    30000
+  );
+
+  it(
+    "fails closed after 3 attempts when the RPC stays down",
+    async () => {
+      const m = fixtureManifest();
+      const stub = healthyStub(m);
+      stub.getChainId = vi.fn(async () => {
+        throw new Error("socket hang up");
+      });
+      const delays: number[] = [];
+      await expect(
+        validateDeploymentWithRetry(stub, m, { sleep: async (ms) => {
+          delays.push(ms);
+        } })
+      ).rejects.toThrow(RpcUnavailableError);
+      expect(stub.getChainId).toHaveBeenCalledTimes(9); // 3 runs x 3 internal attempts
+      expect(delays).toEqual([10000, 10000]);
+    },
+    40000
+  );
+
+  it("fails fast on configuration errors with no retry", async () => {
+    const m = fixtureManifest();
+    const stub = healthyStub(m);
+    stub.getChainId = vi.fn(async () => 1); // wrong chain: config error, not transport
+    const sleep = vi.fn(async () => {});
+    await expect(validateDeploymentWithRetry(stub, m, { sleep })).rejects.toThrow(ConfigError);
+    expect(stub.getChainId).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it("honors custom attempts and delay", async () => {
+    const m = fixtureManifest();
+    const stub = healthyStub(m);
+    stub.getChainId = vi.fn(async () => {
+      throw new Error("fetch failed");
+    });
+    const delays: number[] = [];
+    await expect(
+      validateDeploymentWithRetry(stub, m, {
+        attempts: 2,
+        delayMs: 50,
+        sleep: async (ms) => {
+          delays.push(ms);
+        },
+      })
+    ).rejects.toThrow(RpcUnavailableError);
+    expect(stub.getChainId).toHaveBeenCalledTimes(6); // 2 runs x 3 internal attempts
+    expect(delays).toEqual([50]);
+  },
+  20000
   );
 });

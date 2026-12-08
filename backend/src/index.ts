@@ -7,7 +7,7 @@
  */
 import Fastify from "fastify";
 import type { Address } from "viem";
-import { startLoanEventListeners } from "./listeners/loanEvents.js";
+import { isListenersEnabled, startLoanEventListeners } from "./listeners/loanEvents.js";
 import { agentRoutes }     from "./routes/agents.js";
 import { loanRoutes }      from "./routes/loans.js";
 import { collateralRoutes }from "./routes/collateral.js";
@@ -17,16 +17,20 @@ import { recipientRoutes } from "./routes/recipients.js";
 import { activityRoutes }  from "./routes/activity.js";
 import { prepareRoutes }   from "./routes/prepare.js";
 import { ValidationError } from "./lib/format.js";
+import { registerCors }    from "./lib/cors.js";
 import { RpcError }        from "./lib/rpc.js";
 import { manifest }        from "./config/contracts.js";
 import { publicClient }    from "./chain/publicClient.js";
 import { multicall }       from "./lib/rpc.js";
-import { validateDeployment, type ValidationRpc } from "./config/validate.js";
+import { validateDeploymentWithRetry, type ValidationRpc } from "./config/validate.js";
 
 const PORT = parseInt(process.env.PORT ?? "3000", 10);
 const HOST = process.env.HOST ?? "0.0.0.0";
 
 const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "info" } });
+
+// ── Exact-origin CORS (VALEN_CORS_ORIGINS; disabled when unset) ───────────────────
+registerCors(app, process.env.VALEN_CORS_ORIGINS);
 
 // ── Deployment validation (fail-closed) ───────────────────────────────────────
 // Proves the manifest describes the chain the RPC serves before accepting
@@ -50,7 +54,12 @@ try {
       );
     },
   };
-  const report = await validateDeployment(validationRpc, manifest);
+  const report = await validateDeploymentWithRetry(validationRpc, manifest, {
+    onRetry: (attempt, attempts, error) =>
+      app.log.warn(`deployment validation attempt ${attempt}/${attempts} failed; retrying in 10s: ${
+        (error instanceof Error ? error.message : String(error)).slice(0, 200)
+      }`,),
+  });
   app.log.info(
     `deployment "${report.deployment}" verified: ${report.checks} checks on chain ${report.chainId}`
   );
@@ -89,7 +98,12 @@ await app.register(activityRoutes);
 await app.register(prepareRoutes);
 
 // ── Start event listeners (read-only, console.log only for now) ───────────────
-startLoanEventListeners();
+// Set VALEN_DISABLE_LISTENERS=1 to skip them (hosted API: pure baseline RPC load).
+if (isListenersEnabled()) {
+  startLoanEventListeners();
+} else {
+  app.log.info("event listeners disabled via VALEN_DISABLE_LISTENERS");
+}
 
 // ── Graceful shutdown ─────────────────────────────────────────────────────────
 const shutdown = async (signal: string) => {

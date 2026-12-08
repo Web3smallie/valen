@@ -38,6 +38,14 @@ const CONTRACTS = [
   { name: 'EURC (testnet)', address: '0x89B50855Aa3bE2F677cD6303Cec089B5F319D72a' },
 ]
 
+const VITE_API_BASE = import.meta.env.VITE_API_BASE as string | undefined
+// curl examples need an absolute URL: use the configured backend origin
+// when it is absolute, otherwise the local development default.
+const CURL_BASE =
+  VITE_API_BASE !== undefined && /^https?:\/\//.test(VITE_API_BASE)
+    ? VITE_API_BASE.replace(/\/$/, "")
+    : "http://localhost:3000"
+
 export function Integration() {
   return (
     <div className="space-y-6">
@@ -180,19 +188,19 @@ await walletClient.writeContract({
           Use the Valen backend to read contract state without a direct RPC connection. Default port 3000.
         </p>
         <CodeBlock lang="bash" code={`# Pool liquidity
-curl http://localhost:3000/pool
+curl ${CURL_BASE}/pool
 
 # Agent state
-curl http://localhost:3000/agents/0x786d...921E
+curl ${CURL_BASE}/agents/0x786d...921E
 
 # Credit limit for agent #1
-curl http://localhost:3000/agents/1/credit
+curl ${CURL_BASE}/agents/1/credit
 
 # Loan details
-curl http://localhost:3000/loans/0
+curl ${CURL_BASE}/loans/0
 
 # Required collateral for 10 USDC in EURC
-curl 'http://localhost:3000/collateral/required?principal=10000000&asset=0x89B5…'`} />
+curl '${CURL_BASE}/collateral/required?principal=10000000&asset=0x89B5…'`} />
       </Section>
 
       {/* Contract table */}

@@ -12,6 +12,19 @@ import { RevenueRouterAbi } from "../abis/RevenueRouter.js";
  */
 export const LISTENER_POLL_MS = 30000;
 
+/**
+ * VALEN_DISABLE_LISTENERS=1 (or "true") skips the console event
+ * watchers: on a hosted API they are pure baseline RPC load. Absent,
+ * empty, or any other value keeps them on (local development
+ * behavior is unchanged).
+ */
+export function isListenersEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const raw = env["VALEN_DISABLE_LISTENERS"];
+  if (raw === undefined) return true;
+  const normalized = raw.trim().toLowerCase();
+  return normalized !== "1" && normalized !== "true";
+}
+
 export function startLoanEventListeners() {
   const unwatchRequested = publicClient.watchContractEvent({
     address: contracts.loanRegistry,
