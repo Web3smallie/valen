@@ -4,13 +4,17 @@
  * the retry behavior. No network involved.
  */
 import { describe, it, expect, vi } from "vitest";
-import type { Address } from "viem";
+import type { Abi, Address } from "viem";
 import { ConfigError, type Manifest } from "../config/manifest.js";
 import {
   validateDeployment,
   RpcUnavailableError,
   type ValidationRpc,
 } from "../config/validate.js";
+
+// Disable inter-call pacing: sleeps are production behavior, and the
+// ~47-call happy path would otherwise exceed the test timeout.
+process.env.VALEN_VALIDATE_PACING_MS = "0";
 
 const addr = (ch: string): Address => `0x${ch.repeat(40)}` as Address;
 
@@ -86,6 +90,14 @@ function healthyStub(m: Manifest): ValidationRpc & {
       if (v === undefined) throw new Error(`unexpected call ${address}:${functionName}`);
       return v;
     }),
+    batchRead: vi.fn(
+      async (calls: ReadonlyArray<{ address: Address; functionName: string }>) =>
+        calls.map((call) => {
+          const v = wiring.get(`${call.address}:${call.functionName}`);
+          if (v === undefined) throw new Error(`unexpected batch call ${call.address}:${call.functionName}`);
+          return { ok: true as const, value: v };
+        })
+    ),
   };
 }
 
@@ -141,22 +153,24 @@ describe("validateDeployment configuration failures", () => {
   it("rejects wiring mismatches", async () => {
     const m = fixtureManifest();
     const stub = healthyStub(m);
-    const inner = stub.readContract;
-    stub.readContract = vi.fn(async (args: { address: Address; functionName: string }) => {
-      if (args.functionName === "vault") return addr("9");
-      return (inner as (a: { address: Address; functionName: string }) => Promise<unknown>)(args);
-    }) as ValidationRpc["readContract"];
+    const inner = stub.batchRead;
+    stub.batchRead = vi.fn(
+      async (
+        calls: ReadonlyArray<{ address: Address; abi: Abi; functionName: string; args?: readonly unknown[] }>
+      ) => {
+        const results = await inner(calls);
+        return results.map((result, index) =>
+          calls[index]?.functionName === "vault" ? { ok: true as const, value: addr("9") } : result
+        );
+      }
+    ) as ValidationRpc["batchRead"];
     await expect(validateDeployment(stub, m)).rejects.toThrow(/wiring mismatch/i);
   });
 
   it("rejects reverted wiring reads as misconfiguration", async () => {
     const m = fixtureManifest();
     const stub = healthyStub(m);
-    stub.readContract = vi.fn(async ({ functionName }: { functionName: string }) => {
-      if (functionName === "decimals") return 6;
-      if (functionName === "getDirectDisbursement") throw new Error("execution reverted");
-      throw new Error("execution reverted: bad selector");
-    }) as ValidationRpc["readContract"];
+    stub.batchRead = vi.fn(async () => [{ ok: false as const }]) as ValidationRpc["batchRead"];
     await expect(validateDeployment(stub, m)).rejects.toThrow(/read failed/i);
   });
 
@@ -190,15 +204,35 @@ describe("validateDeployment configuration failures", () => {
 });
 
 describe("validateDeployment transport handling", () => {
-  it("retries once on transport errors, then reports RPC unavailable", async () => {
+  it(
+    "retries the failed call with backoff, then reports RPC unavailable",
+    async () => {
+      const m = fixtureManifest();
+      const stub = healthyStub(m);
+      stub.getChainId = vi.fn(async () => {
+        throw new Error("fetch failed");
+      });
+      await expect(validateDeployment(stub, m)).rejects.toThrow(RpcUnavailableError);
+      await expect(validateDeployment(stub, m)).rejects.toThrow(/RPC unavailable/i);
+      expect(stub.getChainId).toHaveBeenCalledTimes(6); // 3 attempts per call x 2 runs
+    },
+    20000
+  );
+
+  it("rides out a transient rate-limit blip on one call", async () => {
     const m = fixtureManifest();
     const stub = healthyStub(m);
+    let calls = 0;
     stub.getChainId = vi.fn(async () => {
-      throw new Error("fetch failed");
+      calls += 1;
+      if (calls === 1) {
+        throw new Error("HTTP request failed. Status: 429. Details: rate limit exceeded");
+      }
+      return m.chainId;
     });
-    await expect(validateDeployment(stub, m)).rejects.toThrow(RpcUnavailableError);
-    await expect(validateDeployment(stub, m)).rejects.toThrow(/RPC unavailable/i);
-    expect(stub.getChainId).toHaveBeenCalledTimes(4); // 2 attempts x 2 runs
+    const report = await validateDeployment(stub, m);
+    expect(report.chainId).toBe(5042002);
+    expect(stub.getChainId).toHaveBeenCalledTimes(2);
   });
 
   it("does not retry configuration errors", async () => {
@@ -209,12 +243,16 @@ describe("validateDeployment transport handling", () => {
     expect(stub.getChainId).toHaveBeenCalledTimes(1);
   });
 
-  it("surfaces mid-run transport failures as RPC unavailable", async () => {
-    const m = fixtureManifest();
-    const stub = healthyStub(m);
-    stub.getBytecode = vi.fn(async () => {
-      throw new Error("socket hang up");
-    });
-    await expect(validateDeployment(stub, m)).rejects.toThrow(RpcUnavailableError);
-  });
+  it(
+    "surfaces mid-run transport failures as RPC unavailable",
+    async () => {
+      const m = fixtureManifest();
+      const stub = healthyStub(m);
+      stub.getBytecode = vi.fn(async () => {
+        throw new Error("socket hang up");
+      });
+      await expect(validateDeployment(stub, m)).rejects.toThrow(RpcUnavailableError);
+    },
+    20000
+  );
 });

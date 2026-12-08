@@ -3,11 +3,21 @@ import { contracts } from "../config/contracts.js";
 import { LoanRegistryAbi } from "../abis/LoanRegistry.js";
 import { RevenueRouterAbi } from "../abis/RevenueRouter.js";
 
+/**
+ * Event-listener poll cadence. These watchers only log to the console,
+ * so they poll slowly: ten watchers at viem's default sub-4s cadence
+ * would burn the RPC rate limit as pure baseline load even with zero
+ * user traffic. Thirty seconds keeps logs fresh without crowding out
+ * real reads.
+ */
+export const LISTENER_POLL_MS = 30000;
+
 export function startLoanEventListeners() {
   const unwatchRequested = publicClient.watchContractEvent({
     address: contracts.loanRegistry,
     abi: LoanRegistryAbi,
     eventName: "LoanRequested",
+    pollingInterval: LISTENER_POLL_MS,
     onLogs: (logs) => {
       for (const log of logs) {
         console.log("[LoanRequested]", log.args);
@@ -19,6 +29,7 @@ export function startLoanEventListeners() {
     address: contracts.loanRegistry,
     abi: LoanRegistryAbi,
     eventName: "LoanApproved",
+    pollingInterval: LISTENER_POLL_MS,
     onLogs: (logs) => {
       for (const log of logs) {
         console.log("[LoanApproved]", log.args);
@@ -30,6 +41,7 @@ export function startLoanEventListeners() {
     address: contracts.loanRegistry,
     abi: LoanRegistryAbi,
     eventName: "LoanFunded",
+    pollingInterval: LISTENER_POLL_MS,
     onLogs: (logs) => {
       for (const log of logs) {
         console.log("[LoanFunded]", log.args);
@@ -41,6 +53,7 @@ export function startLoanEventListeners() {
     address: contracts.loanRegistry,
     abi: LoanRegistryAbi,
     eventName: "MilestoneReleased",
+    pollingInterval: LISTENER_POLL_MS,
     onLogs: (logs) => {
       for (const log of logs) {
         console.log("[MilestoneReleased]", log.args);
@@ -52,6 +65,7 @@ export function startLoanEventListeners() {
     address: contracts.loanRegistry,
     abi: LoanRegistryAbi,
     eventName: "LoanStatusChanged",
+    pollingInterval: LISTENER_POLL_MS,
     onLogs: (logs) => {
       for (const log of logs) {
         console.log("[LoanStatusChanged]", log.args);
@@ -63,6 +77,7 @@ export function startLoanEventListeners() {
     address: contracts.loanRegistry,
     abi: LoanRegistryAbi,
     eventName: "LoanDefaulted",
+    pollingInterval: LISTENER_POLL_MS,
     onLogs: (logs) => {
       for (const log of logs) {
         console.log("[LoanDefaulted]", log.args);
@@ -74,6 +89,7 @@ export function startLoanEventListeners() {
     address: contracts.revenueRouter,
     abi: RevenueRouterAbi,
     eventName: "RevenueReceived",
+    pollingInterval: LISTENER_POLL_MS,
     onLogs: (logs) => {
       for (const log of logs) {
         console.log("[RevenueReceived]", log.args);
@@ -85,6 +101,7 @@ export function startLoanEventListeners() {
     address: contracts.revenueRouter,
     abi: RevenueRouterAbi,
     eventName: "SelfRepayment",
+    pollingInterval: LISTENER_POLL_MS,
     onLogs: (logs) => {
       for (const log of logs) {
         console.log("[SelfRepayment]", log.args);
@@ -96,6 +113,7 @@ export function startLoanEventListeners() {
     address: contracts.revenueRouter,
     abi: RevenueRouterAbi,
     eventName: "RepaymentRecovered",
+    pollingInterval: LISTENER_POLL_MS,
     onLogs: (logs) => {
       for (const log of logs) {
         console.log("[RepaymentRecovered]", log.args);
@@ -107,6 +125,7 @@ export function startLoanEventListeners() {
     address: contracts.revenueRouter,
     abi: RevenueRouterAbi,
     eventName: "LoanFullyRepaid",
+    pollingInterval: LISTENER_POLL_MS,
     onLogs: (logs) => {
       for (const log of logs) {
         console.log("[LoanFullyRepaid]", log.args);

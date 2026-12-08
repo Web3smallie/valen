@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('../rpc.js', () => ({
   readContract: vi.fn(),
   getLogs: vi.fn(),
+  multicall: vi.fn(),
 }));
 
 import * as rpc from '../rpc.js';
@@ -15,24 +16,28 @@ import { getPoolStatus } from './pool.js';
 beforeEach(() => {
   vi.mocked(rpc.readContract).mockReset();
   vi.mocked(rpc.getLogs).mockReset();
+  vi.mocked(rpc.multicall).mockReset();
 });
 
+const ok = (result: unknown) => ({ status: 'success', result }) as never;
+
 function mockPool() {
-  vi.mocked(rpc.readContract)
-    .mockResolvedValueOnce(20_000_000n) // idleLedger
-    .mockResolvedValueOnce(0n) // totalDeployed
-    .mockResolvedValueOnce(20_000_000n) // totalAssets
-    .mockResolvedValueOnce(1_000_000n) // sharePrice
-    .mockResolvedValueOnce(20_000_000n) // totalShares
-    .mockResolvedValueOnce(0n) // activeLoanCount
-    .mockResolvedValueOnce(10n) // maxActiveLoans
-    .mockResolvedValueOnce(true); // initializedLiquidity
+  vi.mocked(rpc.multicall).mockResolvedValueOnce([
+    ok(20_000_000n), // idleLedger
+    ok(0n), // totalDeployed
+    ok(20_000_000n), // totalAssets
+    ok(1_000_000n), // sharePrice
+    ok(20_000_000n), // totalShares
+    ok(0n), // activeLoanCount
+    ok(10n), // maxActiveLoans
+    ok(true), // initializedLiquidity
+  ]);
 }
 
 describe('getPoolStatus', () => {
   it('returns pool state with an available reserve', async () => {
     mockPool();
-    vi.mocked(rpc.readContract).mockResolvedValueOnce(5_000_000n); // totalContributed
+    vi.mocked(rpc.multicall).mockResolvedValueOnce([ok(5_000_000n)]); // totalContributed
     const status = await getPoolStatus();
     expect(status.idleLedger).toBe('20000000');
     expect(status.idleLedgerFormatted).toBe('20.000000');
@@ -45,7 +50,7 @@ describe('getPoolStatus', () => {
 
   it('reports the reserve as explicitly unavailable instead of zero', async () => {
     mockPool();
-    vi.mocked(rpc.readContract).mockRejectedValueOnce(new Error('execution reverted'));
+    vi.mocked(rpc.multicall).mockRejectedValueOnce(new Error('execution reverted'));
     const status = await getPoolStatus();
     expect(status.reserve.available).toBe(false);
     expect(status.reserve.balance).toBeNull();

@@ -20,8 +20,8 @@ beforeEach(() => {
 });
 
 describe('listLoans', () => {
-  it('returns summaries from events plus getLoan', async () => {
-    vi.mocked(rpc.getLogs).mockResolvedValueOnce([{ args: { loanId: 0n } }] as never);
+  it('returns summaries from enumeration plus getLoan', async () => {
+    vi.mocked(rpc.readContract).mockResolvedValueOnce(1n);
     vi.mocked(rpc.readContract).mockResolvedValueOnce({
       agentId: 1n,
       borrower: OWNER,

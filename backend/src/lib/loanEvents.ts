@@ -1,17 +1,24 @@
 /**
- * Shared helpers for loan discovery via the LoanRequested event.
+ * Shared helpers for loan discovery.
  *
- * The canonical event (LoanRegistry.sol — V3 and V4 alike) is:
+ * Discovery enumerates [0, nextLoanId): requestLoan assigns sequential
+ * ids with no gaps and loans are never deleted, so this is exactly the
+ * complete set — no event scan needed. (A full-range LoanRequested scan
+ * was rejected by the RPC with "requested range too large", which broke
+ * every consumer of this module.)
+ *
+ * LOAN_REQUESTED_EVENT stays for the MCP scan path and the ABI-pin
+ * test: the canonical event (LoanRegistry.sol — V3 and V4 alike) is:
  *   LoanRequested(uint256 indexed loanId, address indexed borrower,
  *                 uint256 principal, uint8 initialStatus)
  * It carries NO agentId: agent filtering is done off-chain by reading
- * getLoan(loanId).agentId. Keep LOAN_REQUESTED_EVENT in sync with the ABI —
+ * getLoan(loanId).agentId. Keep it in sync with the ABI —
  * src/test/abi.test.ts asserts its topic selector matches LoanRegistryAbi.
  */
 import { contracts } from "../config/contracts.js";
 import { LoanRegistryAbi } from "../abis/LoanRegistry.js";
 import { RevenueRouterAbi } from "../abis/RevenueRouter.js";
-import { readContract, getLogs } from "./rpc.js";
+import { readContract } from "./rpc.js";
 
 export const LOAN_REQUESTED_EVENT = {
   type: "event",
@@ -25,7 +32,7 @@ export const LOAN_REQUESTED_EVENT = {
 } as const;
 
 /**
- * Upper bound on event logs scanned per request. History beyond the most
+ * Upper bound on loans enumerated per request. History beyond the most
  * recent MAX_LOAN_SCAN loans is ignored so one request cannot trigger an
  * unbounded number of RPC calls.
  */
@@ -39,21 +46,22 @@ export interface LoanViewLite {
   status: number;
 }
 
-type LoanReqLog = { args?: { loanId?: bigint; borrower?: string } };
-
-/** All loanIds from LoanRequested events: chronological, deduped, capped. */
+/** All loanIds by dense enumeration: chronological, deduped, capped. */
 export async function fetchAllLoanIds(): Promise<bigint[]> {
-  const logs = await getLogs({
+  const nextLoanId = (await readContract({
     address: contracts.loanRegistry,
-    event: LOAN_REQUESTED_EVENT,
-    fromBlock: 0n,
-    toBlock: "latest",
-  });
-  const ids = (logs as unknown as LoanReqLog[])
-    .map((l) => l.args?.loanId)
-    .filter((id): id is bigint => id !== undefined);
-  const deduped = [...new Set(ids)];
-  return deduped.length > MAX_LOAN_SCAN ? deduped.slice(-MAX_LOAN_SCAN) : deduped;
+    abi: LoanRegistryAbi,
+    functionName: "nextLoanId",
+  })) as bigint;
+  if (nextLoanId <= 0n) {
+    return [];
+  }
+  const start = nextLoanId > BigInt(MAX_LOAN_SCAN) ? nextLoanId - BigInt(MAX_LOAN_SCAN) : 0n;
+  const ids: bigint[] = [];
+  for (let id = start; id < nextLoanId; id += 1n) {
+    ids.push(id);
+  }
+  return ids;
 }
 
 /** getLoan for each id (parallel reads). */
