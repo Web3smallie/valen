@@ -50,9 +50,11 @@ Act as the reference borrower for Valen agent 1
 (wallet 0x786d491Fb520F3D9D9c7e62156C879fe52d6921E). Follow the
 runbook happy path: Concordium identity lookups, trust
 verification, credit assessment, pool assessment, then prepare a
-1 USDC loan from the proposal template below. Stop after
-preparation and present the handoff to the human. Never sign,
-submit, or request keys.
+1 USDC loan from the proposal template below. Submit prepared
+borrower transactions with the agent CLI (npm run agent:submit)
+and confirm receipts. Owner-gated steps (approvals, pool funding,
+milestone attestation) stay human-led. Never print, paste, or
+request private keys; the key lives only in backend/.env.
 ```
 
 ## Known-good proposal template (15 fields)
@@ -84,11 +86,108 @@ if chain state has changed.
 `collateralAmount` is zero, because the schema requires a valid
 asset address whenever the collateral fields are present.
 
-## Human commands (keystore-based, humans only)
+## Borrower key transfer (one-time, operator terminal only)
 
-The agent never runs these. Simulate each `send` with the matching
-`cast call --from <role>` first. Statuses below reflect live
-read-only verification against Arc testnet.
+The agent signs with `BORROWER_PRIVATE_KEY` in `backend/.env`
+(git-ignored). The key currently lives in the operator's Foundry
+keystore. The operator — never the agent — runs these steps in
+their own terminal, so the key is never displayed, pasted, or
+logged:
+
+1. Identify which keystore account holds the borrower wallet
+   (prints addresses only, never keys):
+   `for a in $(cast wallet list); do cast wallet address --account
+   "$a"; done` — keep the account matching
+   `0x786d491Fb520F3D9D9c7e62156C879fe52d6921E`.
+2. Decrypt to a temp file, then fill the empty placeholder the
+   agent added to `backend/.env` (the password prompt is hidden;
+   the key travels file-to-file, never through the terminal or
+   shell history — do NOT append a second line: dotenv honors
+   the first occurrence and would ignore it):
+   `cast wallet decrypt-keystore <ACCOUNT> > /tmp/valen-bkey`
+   then, from the repo root,
+   `sed -i "s|^BORROWER_PRIVATE_KEY=$|BORROWER_PRIVATE_KEY=$(tr
+   -d '\n\r ' < /tmp/valen-bkey)|" backend/.env`,
+   then `shred -u /tmp/valen-bkey`. (Fallback: paste the value
+   into the placeholder line with a file editor.)
+3. Sanity-check without exposing the key: `wc -c` on the temp
+   file must show 67 (0x + 64 hex + newline) before appending;
+   afterwards run `npm run agent:verify --prefix backend`, which
+   prints only the derived address and refuses on mismatch.
+4. Concordium side: with `BORROWING_AGENT_CONCORDIUM_PRIVATE_KEY`
+   in `backend/.env`, run
+   `npm run agent:verify-concordium --prefix backend`, which signs
+   a fixed message and checks it against the live on-chain
+   credential keys — prints the account, credential count, and
+   derived public verify key only.
+
+## Live signing verification record (2026-12-04)
+
+- Arc: `approve(borrower-self, 0)` no-op via agent CLI —
+  `0xdfda29e10258adca11ddb68f8308a93abca2e71344e5302db8ae48f464f40c52`,
+  status success, block 75534945; self-allowance confirmed 0
+  before and after.
+- Concordium: 1-microCCD self-transfer via
+  `agent:concordium-transfer-self` —
+  `368820cb82547dd964201cefa7fae31a86ce48fcfc7d0fc9ac652153b5af9de4`,
+  finalized, success; borrower nonce 4 → 5.
+- Contract updates (e.g. CIS-8 binding) submit through
+  `submitUpdate`, allowlisted to the pinned CIS-8/CIS-8004
+  instances — implemented and construction-tested.
+- Borrower CIS-8 binding: already Active on-chain (owner
+  `ca247a…adfe95`, eip155:5042002, secp256k1-compressed,
+  ethereum-personal-sign, wallet `0x786d…6921E`) — confirmed
+  via `prepareBorrowerBinding --verify` AND the agent dry-run,
+  whose fail-closed pre-check correctly refused to rebroadcast.
+  Simulation of the exact call succeeds at 1,896 NRG; no
+  broadcast needed or performed.
+
+## Autonomous borrower runtime (Stage 2)
+
+Standalone agent for borrower agent 1 — no Claude Desktop needed. It
+drives the full workflow over REAL MCP connections (spawned Valen stdio
+server + hosted Concordium registry), assesses via its own policy
+engine, prepares through `valen_prepare_loan`, and stops at a signing
+gate. Broadcast additionally requires `--live` plus explicit operator
+approval for that run. Keys stay in `backend/.env`; signing modules are
+never imported by MCP code (enforced by tests).
+
+```sh
+npm run agent:workflow --prefix backend            # dry-run to the gate
+npm run agent:workflow --prefix backend -- --live  # broadcast (approved runs only)
+npm run agent:workflow --prefix backend -- --principal-usdc 5
+npm run local:up -- --with-agent                   # stack + one dry-run (informational)
+```
+
+There is no agent stop command: each run is finite (Ctrl-C aborts).
+Owner-only steps (recipient approval, pool funding, milestone
+attestation) are reported as pending owner actions, never attempted.
+
+## Submission operations (nonce + finalization)
+
+- Nonce safety: `nonceCoordinator.ts` serializes all agent
+  submissions per wallet with a fresh nonce read inside the lock
+  (Arc: pending count; Concordium: account nonce). Failures
+  release the lock; retries always re-read — nonces are never
+  reused implicitly.
+- Finalization: Concordium submissions poll `getBlockItemStatus`
+  to a deadline (default 180s) and report `timedOut` with resume
+  instructions instead of resubmitting. Resume any known hash
+  read-only with `npm run agent:concordium-check --prefix
+  backend -- <hash>`.
+- Binding dry-run (default, never broadcasts):
+  `npm run agent:concordium-binding --prefix backend` presents
+  target, entrypoint, params, nonce, and simulated energy; live
+  broadcast additionally requires `--live` plus explicit
+  operator approval.
+
+## Human commands (keystore-based, humans only for owner steps)
+
+Borrower steps (request, approve, repay) now also run through the
+agent CLI above. Owner steps below stay human-led. Simulate each
+`send` with the matching `cast call --from <role>` first.
+Statuses below reflect live read-only verification against Arc
+testnet.
 
 Simulate the prepared loan (simulated: returned loan id 1):
 

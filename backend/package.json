@@ -12,7 +12,14 @@
     "test:watch":"vitest",
     "pretest":   "node scripts/check-verifier-dep.mjs",
     "mcp:stdio": "node dist/mcp/stdioEntry.js",
-    "mcp:http": "node dist/mcp/httpEntry.js"
+    "mcp:http": "node dist/mcp/httpEntry.js",
+    "agent:submit": "tsx src/agent/cli.ts",
+    "agent:verify": "tsx src/agent/cli.ts",
+    "agent:verify-concordium": "tsx src/agent/cli.ts concordium-verify",
+    "agent:concordium-transfer-self": "tsx src/agent/cli.ts concordium-transfer-self",
+    "agent:concordium-check": "tsx src/agent/cli.ts concordium-check",
+    "agent:concordium-binding": "tsx src/agent/cli.ts concordium-binding",
+    "agent:workflow": "tsx src/agent/cli.ts workflow"
   },
   "dependencies": {
     "@concordium/web-sdk": "12.0.3",
