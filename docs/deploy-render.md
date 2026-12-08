@@ -1,10 +1,12 @@
 # Deploy Valen to Render (free tier)
 
 Three public services from one Blueprint ([render.yaml](../render.yaml) at the
-repo root): the authenticated MCP API, the public REST API, and the static
-dashboard. Nothing here deploys contracts, creates wallets, signs
-transactions, or stores private keys — the borrower agent stays
-operator-run (see "What is not deployed" below).
+repo root), all independent Node.js Web Services on `plan: free`: the
+authenticated MCP API, the public REST API, and the dashboard (a tiny
+zero-dependency Node server delivering the Vite build with SPA fallback).
+Nothing here deploys contracts, creates wallets, signs transactions, or
+stores private keys — the borrower agent stays operator-run (see "What is
+not deployed" below).
 
 ## Service architecture
 
@@ -12,7 +14,7 @@ operator-run (see "What is not deployed" below).
 |---|---|---|---|
 | `valen-mcp` | Web Service (Node) | `backend` | Authenticated Streamable HTTP MCP on `/mcp`, open `/health` |
 | `valen-backend` | Web Service (Node) | `backend` | Public read-only REST API + loan preparation, open `/health` |
-| `valen-frontend` | Static Site | `frontend` | Dashboard (Vite build) with SPA fallback (`/*` → `/index.html`) |
+| `valen-frontend` | Web Service (Node) | `frontend` | Dashboard (`server.mjs` serves `dist/`), open `/health`, SPA fallback to `/index.html` |
 
 The dashboard calls the backend directly in the browser, so the backend
 allow-lists the dashboard origin via exact-origin CORS (`VALEN_CORS_ORIGINS`).
@@ -74,8 +76,8 @@ integrity gate needs the verifier's pinned toolchain first, mirroring CI):
 - Backend start: `npm start` (keeps the historical
   `--experimental-vm-modules` flag; investigated and found unnecessary,
   but deliberately left in place — see below)
-- Frontend build: `npm ci --no-audit --no-fund && npm run build`,
-  published from `dist` (no start command; static sites do not take one)
+- Frontend build: `npm ci --no-audit --no-fund && npm run build`;
+  frontend start: `npm start` (`node server.mjs`, serves `dist/`)
 
 On the `--experimental-vm-modules` flag: the backend was booted with and
 without it against live testnet RPC and behaved identically (validation,
@@ -102,9 +104,10 @@ a safe follow-up to confirm from first-deploy boot logs.
 Replace hostnames if yours differ. All `/health` probes must answer 200.
 
 ```bash
-# MCP + backend liveness
+# MCP + backend + frontend liveness
 curl -s https://valen-mcp.onrender.com/health
 curl -s https://valen-backend.onrender.com/health
+curl -s https://valen-frontend.onrender.com/health
 
 # MCP rejects unauthenticated protocol calls
 curl -s -o /dev/null -w "%{http_code}\n" -X POST https://valen-mcp.onrender.com/mcp \
@@ -134,7 +137,16 @@ curl -s -o /dev/null -w "%{http_code}\n" https://valen-frontend.onrender.com/age
   framework listen, so expect roughly half a minute before `/health`
   turns green. The MCP service boots faster (pinned finality reads plus
   its own retry loop) and its stateless design is safe across sleep/wake
-  cycles — no session survives, none is needed.
+  cycles — no session survives, none is needed. The dashboard boots in
+  ~1–2 seconds of Node startup (Render's own wake provisioning dominates
+  the ~1-minute total), but it sleeps like any free web service.
+- An external uptime monitor may poll the frontend `/health` endpoint
+  (deliberately lightweight: no disk I/O, tiny JSON body). This does
+  not guarantee uninterrupted availability and does not override
+  Render's free-tier restrictions: awake time still consumes the shared
+  monthly instance-hour budget, and Render may still suspend services
+  that exhaust it. There is intentionally no internal keep-alive loop
+  or self-pinging mechanism in the codebase.
 - If the public RPC is degraded at boot, backend validation now retries
   the whole run twice more at 10-second spacing before failing closed;
   a down RPC therefore extends a failed deploy by under a minute of
