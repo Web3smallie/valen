@@ -16,6 +16,7 @@ import { assetRoutes }     from "./routes/assets.js";
 import { recipientRoutes } from "./routes/recipients.js";
 import { activityRoutes }  from "./routes/activity.js";
 import { prepareRoutes }   from "./routes/prepare.js";
+import { verifyRoutes }    from "./routes/verify.js";
 import { ValidationError } from "./lib/format.js";
 import { registerCors }    from "./lib/cors.js";
 import { RpcError }        from "./lib/rpc.js";
@@ -96,6 +97,7 @@ await app.register(assetRoutes);
 await app.register(recipientRoutes);
 await app.register(activityRoutes);
 await app.register(prepareRoutes);
+await app.register(verifyRoutes);
 
 // ── Start event listeners (read-only, console.log only for now) ───────────────
 // Set VALEN_DISABLE_LISTENERS=1 to skip them (hosted API: pure baseline RPC load).

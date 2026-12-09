@@ -24,7 +24,8 @@ import { decodeEventLog } from "viem";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LoanRegistryAbi } from "../abis/LoanRegistry.js";
-import { EURC_ADDRESS } from "../config/contracts.js";
+import { EURC_ADDRESS, contracts } from "../config/contracts.js";
+import { fetchAgentLoanStats, MAX_LOAN_SCAN } from "../lib/loanEvents.js";
 import { publicClient } from "../chain/publicClient.js";
 import {
   BORROWER_ARC_WALLET,
@@ -154,7 +155,23 @@ export function buildChildEnv(parent: Record<string, string | undefined>): Recor
   return childEnv;
 }
 
-async function connectValen(log: LogFn): Promise<{ client: McpClient; close: () => Promise<void> }> {
+async function connectValen(
+  log: LogFn,
+  remote?: { url: string; authToken: string }
+): Promise<{ client: McpClient; close: () => Promise<void> }> {
+  if (remote !== undefined) {
+    const transport = new StreamableHTTPClientTransport(new URL(remote.url), {
+      requestInit: { headers: { authorization: `Bearer ${remote.authToken}` } },
+    });
+    const client = new Client({ name: "valen-borrower-agent", version: "1.0.0" });
+    await client.connect(transport);
+    return {
+      client,
+      close: async () => {
+        await client.close().catch(() => undefined);
+      },
+    };
+  }
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [valenEntryPath()],
@@ -478,6 +495,35 @@ export function parseLoanIdFromReceipt(logs: ReadonlyArray<ReceiptLogInput>): bi
   return null;
 }
 
+/** Verdict of the open-loan live guard (fail-closed on unknown counts). */
+export interface OpenLoanGuard {
+  readonly ok: boolean;
+  readonly reason: string | null;
+}
+
+/** Pure verdict: refuse any open loans, refuse unknown counts. */
+export function evaluateOpenLoanCount(openLoans: number | null): OpenLoanGuard {
+  if (openLoans === null) return { ok: false, reason: "open-loan count unavailable" };
+  if (openLoans > 0) return { ok: false, reason: `${openLoans} open loan(s) already` };
+  return { ok: true, reason: null };
+}
+
+/**
+ * Count the borrower's non-terminal loans (pending requests included)
+ * by direct getLoan enumeration: no scan budget involved. Fails closed
+ * when enumeration is capped (older loans could be open, unseen).
+ */
+export async function checkNoOpenLoans(agentId: bigint): Promise<OpenLoanGuard> {
+  const nextLoanId = (await publicClient.readContract({
+    address: contracts.loanRegistry,
+    abi: LoanRegistryAbi,
+    functionName: "nextLoanId",
+  })) as bigint;
+  if (nextLoanId > BigInt(MAX_LOAN_SCAN)) return { ok: false, reason: "loan enumeration capped" };
+  const stats = await fetchAgentLoanStats(agentId);
+  return evaluateOpenLoanCount(stats.activeLoans);
+}
+
 // ---------------------------------------------------------------------------
 // Workflow options + summary
 // ---------------------------------------------------------------------------
@@ -489,6 +535,17 @@ export interface WorkflowOptions {
   readonly maxBorrowRaw?: bigint;
   /** Default false: stop after preparation with an approval gate. */
   readonly live?: boolean;
+  /**
+   * Default false: when live, refuse unless zero open (non-terminal)
+   * loans, counted by direct getLoan enumeration (no scan budget).
+   */
+  readonly requireNoOpenLoans?: boolean;
+  /**
+   * Default: spawn the local stdio server. Set to reach an
+   * already-hosted Valen MCP over authenticated Streamable HTTP.
+   * The token travels only in the Authorization header, never logs.
+   */
+  readonly valenMcp?: { readonly url: string; readonly authToken: string };
   readonly log?: LogFn;
 }
 
@@ -516,6 +573,8 @@ export async function runBorrowerWorkflow(options: WorkflowOptions = {}): Promis
   const principalRaw = options.principalRaw ?? DEFAULT_PRINCIPAL_RAW;
   const maxBorrowRaw = options.maxBorrowRaw ?? MAX_BORROW_RAW;
   const live = options.live ?? false;
+  const requireNoOpenLoans = options.requireNoOpenLoans ?? false;
+  const valenMcp = options.valenMcp;
   const step = (name: string, message: string, detail?: unknown): void => stepLog(log, name, message, detail);
 
   if (principalRaw <= 0n) throw new WorkflowError("principal must be positive");
@@ -523,9 +582,9 @@ export async function runBorrowerWorkflow(options: WorkflowOptions = {}): Promis
     throw new WorkflowError(`principal ${principalRaw} exceeds max borrow ${maxBorrowRaw}`);
   }
 
-  step("connect", `Valen MCP: spawning local stdio server (${VALEN_MCP_URL_NOTE})`);
+  step("connect", valenMcp === undefined ? `Valen MCP: spawning local stdio server (${VALEN_MCP_URL_NOTE})` : `Valen MCP: connecting to hosted endpoint`);
   const valen = await connectWithRetry("Valen MCP", () =>
-    connectValen(stepLog.bind(null, log, "connect"))
+    connectValen(stepLog.bind(null, log, "connect"), valenMcp)
   );
   step("connect", "Concordium MCP: connecting to hosted registry", { url: CONCORDIUM_MCP_URL });
   const concordium = await connectWithRetry("Concordium MCP", connectConcordium);
@@ -713,6 +772,28 @@ export async function runBorrowerWorkflow(options: WorkflowOptions = {}): Promis
         loanId: null,
         ownerActions,
       };
+    }
+
+    if (requireNoOpenLoans) {
+      const guard = await checkNoOpenLoans(BigInt(AGENT_ID));
+      if (!guard.ok) {
+        step("GATE", `LIVE REFUSED by open-loan guard (${guard.reason}) — nothing broadcast.`, { ownerActions });
+        return {
+          valenTools,
+          concordiumTools: ccdListed.tools.length,
+          identity: { boundOwner, boundStatus, tokenId, agentOwner, agentStatus },
+          trustVerified,
+          credit: creditResult,
+          pool,
+          decision,
+          prepared,
+          broadcast: false,
+          txHash: null,
+          loanId: null,
+          ownerActions: [...ownerActions, `Owner: live submission skipped — open-loan guard refused (${guard.reason}). No action needed unless a new loan is intended.`],
+        };
+      }
+      step("step 9/11 guard", "open-loan guard passed: no open loans");
     }
 
     step("step 9/11 submit", "LIVE: signing and submitting with the borrower Arc wallet");

@@ -79,7 +79,13 @@ export function AgentDetails() {
                 ) : <span className="text-[var(--muted)] text-[11px]">{identity.error ?? 'unavailable'}</span>
               } />
               <StatRow label="Agent type" value="Autonomous / programmatic" />
-              <StatRow label="Onboarding" value={<Badge variant="success">Registered</Badge>} />
+              <StatRow label="Onboarding" value={
+                identity.data !== undefined
+                  ? <Badge variant="success">Registered</Badge>
+                  : identity.isLoading
+                    ? <Badge variant="neutral">…</Badge>
+                    : <Badge variant="warning" className="cursor-help" {...{ title: "Agent credit profile loaded but the on-chain identity record is unavailable" }}>Partial</Badge>
+              } />
               <StatRow label="Collateral" value="EURC (multi-asset)" />
             </div>
             <div className="mt-4 rounded-xl bg-[var(--surface-muted)] p-3">

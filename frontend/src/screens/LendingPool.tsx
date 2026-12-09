@@ -211,7 +211,7 @@ function DepositCard() {
 
   return (
     <div>
-      <div className="rounded-xl bg-[rgba(245,166,35,0.08)] border border-[rgba(245,166,35,0.2)] p-3 mb-4">
+      <div className="rounded-xl bg-[var(--warning-dim)] border border-[var(--warning-border)] p-3 mb-4">
         <p className="text-[11px] text-[var(--warning)] leading-relaxed">
           <strong>Testnet USDC funding notice:</strong> deposits need Arc Testnet USDC in the
           connected wallet. Ask the demo operator for the current testnet funding route — no
@@ -277,7 +277,7 @@ function DepositCard() {
         inputMode="decimal"
         placeholder="10.00"
         disabled={busy}
-        className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--subtle)] focus:outline-none focus:border-[var(--accent)] disabled:opacity-50 mb-1"
+        className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--subtle)] focus:outline-none focus:border-[var(--highlight)] disabled:opacity-50 mb-1"
       />
       {amountError ? (
         <p className="text-[11px] text-[var(--danger)] mb-3">{amountError}</p>

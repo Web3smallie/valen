@@ -3,7 +3,7 @@ import { Card } from '@/components/ui/Card'
 
 function CodeBlock({ code, lang = 'bash' }: { code: string; lang?: string }) {
   return (
-    <div className="rounded-xl bg-[#0a1220] border border-[var(--border)] overflow-hidden mt-2">
+    <div className="rounded-xl bg-[var(--surface-code)] border border-[var(--border)] overflow-hidden mt-2">
       <div className="flex items-center gap-2 px-3 py-2 border-b border-[var(--border)]">
         <Terminal className="w-3.5 h-3.5 text-[var(--muted)]" />
         <span className="text-[10px] text-[var(--subtle)] font-mono">{lang}</span>

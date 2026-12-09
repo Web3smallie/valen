@@ -4,6 +4,8 @@
  * override with VITE_API_BASE (e.g. a deployed backend origin) — see .env.example.
  */
 
+import type { VerifyResponse } from './verify'
+
 const BASE = import.meta.env.VITE_API_BASE ?? '/api'
 
 /**
@@ -61,6 +63,23 @@ async function get<T>(path: string): Promise<T> {
   )
   inflight.set(key, task)
   return task
+}
+
+/** POST without caching (verification runs live on every call). Errors carry HTTP status. */
+async function post<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`
+    try { msg = (await res.json()).error ?? msg } catch { /* noop */ }
+    const error = new Error(msg) as Error & { status?: number }
+    error.status = res.status
+    throw error
+  }
+  return res.json() as Promise<T>
 }
 
 // ── Response types ──────────────────────────────────────────────────────────
@@ -178,4 +197,6 @@ export const api = {
   loanCollateral: (loanId: string) => get<CollateralResponse>(`/loans/${loanId}/collateral`),
   pool: () => get<PoolResponse>('/pool'),
   assets: () => get<AssetsResponse>('/assets'),
+  verifyBorrower: (wallet: string, publicKey: string) =>
+    post<VerifyResponse>('/verify/borrower', { wallet, publicKey }),
 }

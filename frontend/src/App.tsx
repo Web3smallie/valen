@@ -8,6 +8,7 @@ import { AgentDetails } from '@/screens/AgentDetails'
 import { LendingPool } from '@/screens/LendingPool'
 import { Transactions } from '@/screens/Transactions'
 import { Integration } from '@/screens/Integration'
+import { Verify } from '@/screens/Verify'
 
 export default function App() {
   return (
@@ -27,6 +28,7 @@ export default function App() {
               <Route path="/transactions" element={<Transactions />} />
               <Route path="/loans/:loanId" element={<Transactions />} />
               <Route path="/integration" element={<Integration />} />
+              <Route path="/verify" element={<Verify />} />
             </Routes>
           </main>
         </div>

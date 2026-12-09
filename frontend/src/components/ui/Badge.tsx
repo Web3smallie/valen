@@ -3,9 +3,9 @@ import { cn } from '@/lib/format'
 type Variant = 'success' | 'danger' | 'warning' | 'neutral' | 'accent'
 
 const variantClasses: Record<Variant, string> = {
-  success: 'bg-[rgba(77,214,140,0.15)] text-[var(--success)]',
-  danger: 'bg-[rgba(240,107,120,0.15)] text-[var(--danger)]',
-  warning: 'bg-[rgba(245,166,35,0.15)] text-[var(--warning)]',
+  success: 'bg-[var(--success-dim)] text-[var(--success)]',
+  danger: 'bg-[var(--danger-dim)] text-[var(--danger)]',
+  warning: 'bg-[var(--warning-dim)] text-[var(--warning)]',
   neutral: 'bg-[var(--surface-strong)] text-[var(--muted)]',
   accent: 'bg-[var(--accent-dim)] text-[var(--accent)]',
 }

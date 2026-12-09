@@ -132,7 +132,7 @@ function TaskSimulation({ agent }: { agent: SandboxAgent }) {
 
   return (
     <div className="mt-4">
-      <div className="flex items-start gap-2 rounded-xl bg-[rgba(245,166,35,0.08)] border border-[rgba(245,166,35,0.2)] p-3 mb-3">
+      <div className="flex items-start gap-2 rounded-xl bg-[var(--warning-dim)] border border-[var(--warning-border)] p-3 mb-3">
         <AlertTriangle className="w-4 h-4 text-[var(--warning)] shrink-0 mt-0.5" />
         <p className="text-[11px] text-[var(--warning)] leading-relaxed">
           Task simulation is <strong>illustrative only</strong>. Steps shown here do not submit transactions or change on-chain state.
