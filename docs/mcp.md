@@ -81,6 +81,51 @@ with the manifest, the RPC serves Arc 5042002, and the finalized block
 is readable. Only `ARC_TESTNET_RPC_URL` is read from the environment;
 stdout carries protocol messages only.
 
+## Connecting to the hosted endpoint (HTTPS)
+
+The same six tools are served publicly over Streamable HTTP from the
+Render free tier (`valen-mcp` service in `render.yaml`):
+
+- Endpoint: `https://valen-mcp.onrender.com/mcp`
+- Health (open, no auth): `https://valen-mcp.onrender.com/health`
+- Transport: stateless HTTP — every request is independent, so free-tier
+  sleep/wake cycles are safe and no session affinity is needed.
+
+Authentication: every `/mcp` request must carry the service bearer
+token (Render-generated `VALEN_MCP_AUTH_TOKEN`, found in the Render
+dashboard) as an exact `Bearer` credential:
+
+```sh
+# Without a token -> HTTP 401 {"error":{"code":"unauthorized",...}}:
+curl -s -o /dev/null -w "%{http_code}\n" -X POST https://valen-mcp.onrender.com/mcp \
+  -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+
+# With a token (lists the six tools):
+curl -s -X POST https://valen-mcp.onrender.com/mcp \
+  -H 'content-type: application/json' \
+  -H "authorization: Bearer $VALEN_MCP_AUTH_TOKEN" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+```
+
+Example client entry (Claude Code `.mcp.json` format):
+
+```json
+{
+  "mcpServers": {
+    "valen": {
+      "type": "http",
+      "url": "https://valen-mcp.onrender.com/mcp",
+      "headers": { "Authorization": "Bearer <VALEN_MCP_AUTH_TOKEN>" }
+    }
+  }
+}
+```
+
+Missing, malformed, or wrong tokens are all rejected identically with
+401; the token value itself is never logged or echoed. Free-tier cold
+starts apply: allow up to ~60 s for the first request after idle.
+
 ## Connecting directly to Concordium's MCP
 
 Borrowing agents do not need a second connection for Valen flows, but

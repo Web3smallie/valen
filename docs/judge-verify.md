@@ -8,7 +8,7 @@ person.
 
 ## 1. Open the console
 
-Go to `/verify` (Verify in the sidebar). No wallet connection needed.
+Go to `https://valen-frontend.onrender.com/verify` (Verify in the sidebar). No wallet connection needed.
 
 ## 2. Verify the registered borrower
 
