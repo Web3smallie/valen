@@ -20,7 +20,9 @@
     "agent:concordium-check": "tsx src/agent/cli.ts concordium-check",
     "agent:concordium-binding": "tsx src/agent/cli.ts concordium-binding",
     "agent:workflow": "tsx src/agent/cli.ts workflow",
-    "agent:worker": "node dist/agent/worker.js"
+    "agent:worker": "node dist/agent/worker.js",
+    "loan:complete": "tsx src/agent/completeLoan.ts",
+    "agent:lifecycle": "tsx src/agent/lifecycle.ts"
   },
   "dependencies": {
     "@concordium/web-sdk": "12.0.3",

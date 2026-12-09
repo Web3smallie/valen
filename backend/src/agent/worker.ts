@@ -96,6 +96,31 @@ function optionalUrl(rawValue: string | undefined, name: string): string | null 
   return rawValue.trim();
 }
 
+export interface ValenMcpRemote {
+  readonly url: string;
+  readonly authToken: string;
+}
+
+/**
+ * Resolve hosted-MCP selection shared by the worker loop and the
+ * single-run lifecycle command: both set, or neither (local stdio).
+ * Half-configured pairs refuse rather than silently downgrading.
+ */
+export function resolveValenMcpRemote(env: NodeJS.ProcessEnv): ValenMcpRemote | null {
+  const url = optionalUrl(env["VALEN_MCP_URL"], "VALEN_MCP_URL");
+  const rawToken = env["VALEN_MCP_AUTH_TOKEN"];
+  const authToken = rawToken === undefined || rawToken === "" ? null : rawToken;
+  if (url !== null && authToken === null) {
+    throw new WorkerConfigError("VALEN_MCP_URL is set without VALEN_MCP_AUTH_TOKEN: refusing remote MCP without credentials");
+  }
+  if (url === null && authToken !== null) {
+    throw new WorkerConfigError(
+      "VALEN_MCP_AUTH_TOKEN is set without VALEN_MCP_URL: refusing to silently fall back to local stdio"
+    );
+  }
+  return url === null || authToken === null ? null : { url, authToken };
+}
+
 export function parseWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
   const rawInterval = env["VALEN_WORKER_INTERVAL_SECONDS"];
   let intervalSeconds = DEFAULT_INTERVAL_SECONDS;
@@ -114,25 +139,14 @@ export function parseWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerC
 
   const live = parseLiveFlag(env["VALEN_WORKER_LIVE"]);
   const runOnce = parseFlag(env["VALEN_WORKER_RUN_ONCE"]);
-
-  const url = optionalUrl(env["VALEN_MCP_URL"], "VALEN_MCP_URL");
-  const rawToken = env["VALEN_MCP_AUTH_TOKEN"];
-  const authToken = rawToken === undefined || rawToken === "" ? null : rawToken;
-  if (url !== null && authToken === null) {
-    throw new WorkerConfigError("VALEN_MCP_URL is set without VALEN_MCP_AUTH_TOKEN: refusing remote MCP without credentials");
-  }
-  if (url === null && authToken !== null) {
-    throw new WorkerConfigError(
-      "VALEN_MCP_AUTH_TOKEN is set without VALEN_MCP_URL: refusing to silently fall back to local stdio"
-    );
-  }
+  const valenMcp = resolveValenMcpRemote(env);
   const backendUrl = optionalUrl(env["VALEN_BACKEND_URL"], "VALEN_BACKEND_URL");
 
   return {
     intervalSeconds,
     live,
     runOnce,
-    valenMcp: url === null || authToken === null ? null : { url, authToken },
+    valenMcp,
     backendUrl,
   };
 }
